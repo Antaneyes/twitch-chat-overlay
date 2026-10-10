@@ -4,6 +4,10 @@ Extensión para Firefox y Chrome/Chromium que muestra los mensajes del chat sobr
 
 ## Instalación en Firefox
 
+### Instalación permanente
+
+Instálala desde [addons.mozilla.org](https://addons.mozilla.org/firefox/addon/overchat/), o abre con Firefox el `.xpi` firmado de la [última release](https://github.com/Antaneyes/twitch-chat-overlay/releases/latest). Las versiones firmadas también se guardan en `firmadas/` (no se suben a git).
+
 ### Carga temporal para usarla o probarla
 
 1. Abre `about:debugging#/runtime/this-firefox`.
