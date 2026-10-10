@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="es">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Overchat</title><link rel="stylesheet" href="popup.css"></head>
+<body>
+  <header><img src="../icons/icon-48.png" alt=""><div><h1>Overchat</h1><p>Chat flotante para Twitch</p></div></header>
+  <main>
+    <div id="permissionWarning" class="warning" hidden>
+      <p>Firefox no ha dado a la extensión acceso permanente a Twitch, así que solo se activa cuando la pulsas en el menú de extensiones.</p>
+      <button id="grantPermissions" type="button">Permitir siempre en Twitch</button>
+    </div>
+    <label class="switch-row"><span>Activar automáticamente</span><input id="enabled" type="checkbox" role="switch"></label>
+    <label><span>Fondo negro <output id="opacityValue"></output></span><input id="opacity" type="range" min="0" max="80" step="5"></label>
+    <label><span>Tamaño del texto <output id="fontScaleValue"></output></span><input id="fontScale" type="range" min="75" max="150" step="5"></label>
+    <label><span>Tamaño de la caja en</span><select id="rectKey"><option value="theatreRect">Modo normal y teatro</option><option value="fullscreenRect">Pantalla completa</option></select></label>
+    <label><span>Ancho de la caja <output id="widthValue"></output></span><input id="width" type="range" min="20" max="60" step="1"></label>
+    <label><span>Alto de la caja <output id="heightValue"></output></span><input id="height" type="range" min="30" max="95" step="1"></label>
+    <fieldset class="filters">
+      <legend>Filtros</legend>
+      <label class="switch-row"><span>Ocultar bots conocidos</span><input id="hideBots" type="checkbox" role="switch"></label>
+      <label class="switch-row"><span>Ocultar comandos (!…)</span><input id="hideCommands" type="checkbox" role="switch"></label>
+      <label><span>Usuarios ocultos</span><textarea id="hiddenUsers" rows="2" placeholder="usuario1, usuario2" spellcheck="false"></textarea></label>
+    </fieldset>
+    <button id="reset" type="button">Restablecer ajustes</button>
+    <p class="hint">Se abre automáticamente al ver un directo o un VOD. Muévelo desde ⠿ y cambia su tamaño desde la esquina inferior derecha. En directos, pulsa Intro para escribir en el chat (Tab autocompleta emotes y @nombres) y Esc para cerrar.</p>
+  </main>
+  <script src="../shared/core.js"></script><script src="popup.js"></script>
+</body>
+</html>

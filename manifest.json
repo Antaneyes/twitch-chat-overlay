@@ -1,0 +1,59 @@
+{
+  "manifest_version": 3,
+  "name": "Overchat – Floating Chat for Twitch",
+  "short_name": "Overchat",
+  "version": "1.4.2",
+  "description": "Chat de Twitch transparente sobre el vídeo (directos y VODs) con emotes de 7TV, BTTV y FFZ. Escribe sin salir de pantalla completa.",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://www.twitch.tv/*",
+    "https://gql.twitch.tv/*",
+    "https://7tv.io/*",
+    "https://api.frankerfacez.com/*",
+    "https://api.betterttv.net/*",
+    "https://*.ext-twitch.tv/*"
+  ],
+  "action": {
+    "default_title": "Overchat",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.twitch.tv/*"
+      ],
+      "css": [
+        "content/overlay.css"
+      ],
+      "js": [
+        "shared/core.js",
+        "content/overlay.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*.ext-twitch.tv/*"
+      ],
+      "js": [
+        "content/frame-shortcut.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_start"
+    }
+  ]
+}
