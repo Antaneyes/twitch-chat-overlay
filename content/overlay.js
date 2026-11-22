@@ -42,6 +42,9 @@
   const USER_SCROLL_WINDOW = 1000;
   const LOCAL_PREFS_KEY = "tco-overlay-preferences-v1";
   const GQL_HEADERS = { "Client-ID": "kimne78kx3ncx6brgo4mv6wki5h1ko", "Content-Type": "application/json" };
+  // Twitch puede exigir Client-Integrity para paginar el chat con el Client-ID
+  // web. El cliente Android permite consultar el mismo replay sin ese bloqueo.
+  const VOD_GQL_HEADERS = { "Client-ID": "kd1unb4b3q4t58fwlpcbzcbnm76a8fp", "Content-Type": "application/json" };
   const first = (selectors, root = document) => selectors.map((s) => root.querySelector(s)).find(Boolean) || null;
   const trimCollection = (collection, max) => {
     while (collection.size > max) collection.delete(collection.keys().next().value);
@@ -69,7 +72,7 @@
     prefs: Core.sanitizePrefs(), mode: "normal", host: null, list: null, button: null,
     socket: null, socketChannel: "", reconnectTimer: 0, reconnectDelay: 1000,
     vodId: "", vodTimer: 0, vodPolling: false, vodRequestController: null, vodGeneration: 0,
-    vodCursor: "", vodHasNext: false, vodFetchedUntil: -1, vodLastFetchAt: 0, vodRetryAt: 0,
+    vodCursor: "", vodCursorBlocked: false, vodHasNext: false, vodFetchedUntil: -1, vodLastFetchAt: 0, vodRetryAt: 0,
     vodQueue: [], vodKnown: new Set(), vodPlaybackOffset: 0, vodDomMessages: new Map(), vodOwnerLookup: false,
     observer: null, playerObserver: null, watchedPlayer: null, reconcileTimer: 0, positionFrame: 0, popupWatchUntil: 0, dragging: null, seen: new Set(), composer: null, composerOpen: false,
     emotes: new Map(), emotesLoadedFor: "", emotesGeneration: 0, roomState: {}, badges: new Map(),
@@ -323,7 +326,15 @@
   // Escribe en la caja de chat de Twitch. Devuelve false si no consigue el
   // foco: execCommand escribe en el elemento enfocado, y sin esta comprobación
   // el texto acabaría duplicado en la caja del overlay.
-  function setNativeChatText(input, text) {
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  // En Firefox, execCommand("insertText") llega al editor de Twitch (Slate)
+  // tal cual; en Chromium (Chrome, Brave…) el texto aparece en pantalla pero
+  // Slate no lo registra. cloneInto solo existe en los scripts de contenido de
+  // Firefox, así que la página no puede alterar esta comprobación.
+  const isFirefox = typeof globalThis.cloneInto === "function";
+
+  async function setNativeChatText(input, text) {
     input.focus();
     if (document.activeElement !== input) return false;
     if (input instanceof HTMLTextAreaElement || input instanceof HTMLInputElement) {
@@ -333,13 +344,28 @@
       input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
       return true;
     }
-    // El editor de Twitch (Slate) solo actualiza su estado a partir de eventos
-    // beforeinput reales; insertText es la única vía que los genera desde script.
-    const selection = getSelection();
-    const range = document.createRange();
-    range.selectNodeContents(input);
-    selection?.removeAllRanges();
-    selection?.addRange(range);
+    const selectAll = () => {
+      const range = document.createRange();
+      range.selectNodeContents(input);
+      getSelection()?.removeAllRanges();
+      getSelection()?.addRange(range);
+    };
+    // En Chromium se envía a Slate un beforeinput con el texto. Slate
+    // sincroniza la selección de forma asíncrona, así que hay que esperar un
+    // poco antes o el evento no inserta nada. En Firefox se usa execCommand
+    // directamente, sin espera, como siempre.
+    for (const delay of isFirefox ? [] : [60, 200]) {
+      selectAll();
+      await sleep(delay);
+      if (document.activeElement !== input) return false;
+      const event = new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertText", data: text });
+      input.dispatchEvent(event);
+      await sleep(30);
+      if (nativeChatText(input).trim() === text) return true;
+      // Si nadie atendió el evento no es un editor Slate: se usa execCommand.
+      if (!event.defaultPrevented) break;
+    }
+    selectAll();
     // Si Twitch rechaza la inserción (p. ej. con las normas del chat pendientes)
     // no se fuerza el texto en Slate: rompería su estado. Se trata como bloqueo.
     if (!document.execCommand("insertText", false, text) && !input.hasAttribute("data-slate-editor")) {
@@ -477,9 +503,9 @@
       }
     };
     // Se deja un instante para que la columna mostrada tenga diseño antes de enfocarla.
-    setTimeout(() => {
+    setTimeout(async () => {
       if (!state.composerOpen) { finish(false); return; }
-      if (!setNativeChatText(nativeInput, text)) {
+      if (!await setNativeChatText(nativeInput, text)) {
         finish(false, "No se puede escribir en el chat de Twitch desde aquí. Sal de pantalla completa o abre el chat e inténtalo de nuevo.");
         return;
       }
@@ -811,6 +837,7 @@
     state.vodPlaybackOffset = 0;
     state.vodDomMessages.clear();
     state.vodOwnerLookup = false;
+    state.vodCursorBlocked = false;
     resetVodFeed();
   }
 
@@ -878,9 +905,17 @@
     }
     // Una página puede cubrir solo unos segundos en chats rápidos: seguimos el
     // cursor hasta tener mensajes suficientes por delante de la reproducción.
+    // Si Twitch rechaza el cursor (comprobación de integridad), se pagina por
+    // segundo del vídeo: es menos preciso en chats muy rápidos, pero no se atasca.
     for (let page = 0; page < VOD_MAX_PAGES_PER_POLL; page += 1) {
-      if (!state.vodHasNext || !state.vodCursor || state.vodFetchedUntil >= offset + VOD_LOOKAHEAD) break;
-      if (!await fetchVodComments(videoId, { cursor: state.vodCursor }, generation)) return;
+      if (!state.vodHasNext || state.vodFetchedUntil >= offset + VOD_LOOKAHEAD) break;
+      if (!state.vodCursorBlocked && state.vodCursor) {
+        if (await fetchVodComments(videoId, { cursor: state.vodCursor }, generation)) continue;
+        if (state.vodGeneration !== generation) return;
+        state.vodCursorBlocked = true;
+        state.vodRetryAt = 0;
+      }
+      if (!await fetchVodComments(videoId, { contentOffsetSeconds: state.vodFetchedUntil + 1 }, generation)) return;
     }
     // Sin más páginas (p. ej. el VOD de un directo en curso): reconsulta cada poco.
     if (!state.vodHasNext && offset + VOD_LOOKAHEAD > state.vodFetchedUntil && Date.now() - state.vodLastFetchAt > VOD_RETRY_DELAY) {
@@ -900,7 +935,7 @@
     try {
       const response = await fetch("https://gql.twitch.tv/gql", {
         method: "POST",
-        headers: GQL_HEADERS,
+        headers: VOD_GQL_HEADERS,
         signal: controller.signal,
         body: JSON.stringify([{
           operationName: "VideoCommentsByOffsetOrCursor",
@@ -1289,7 +1324,8 @@
       for (const fragment of message.fragments) {
         const token = fragment.text || fragment.emoticon?.token || "";
         const emote = fragment.emote || fragment.emoticon;
-        const id = emote?.id || emote?.emoteId || emote?.emoteID || emote?.emoticonId || emote?.emoticonID;
+        // En los VODs `id` es "emoteID;desde;hasta": el ID real va antes del ";".
+        const id = String(emote?.emoteID || emote?.emoteId || emote?.emoticonID || emote?.emoticonId || emote?.id || "").split(";")[0];
         if (id) {
           rememberTwitchEmote(token, id);
           parent.append(makeEmote(twitchEmoteUrl(id), token, twitchEmoteInfo(id)));
