@@ -80,7 +80,7 @@
     selfLogin: readSelfLogin(),
     // Para autocompletar con Tab: emotes de Twitch vistos en el chat y nombres de quien escribe.
     seenTwitchEmotes: new Map(), chatters: new Set(), completion: null,
-    followChat: true, unseenCount: 0, jumpButton: null, tooltip: null, shutdown: false,
+    followChat: true, unseenCount: 0, jumpButton: null, tooltip: null, userCard: null, userHistory: new Map(), shutdown: false,
     userScrollAt: 0, scrollbarHeld: false
   };
 
@@ -126,20 +126,33 @@
     const toolbar = document.createElement("div");
     toolbar.className = "tco-toolbar";
     toolbar.innerHTML = `
-      <span class="tco-grip" title="Mover">⠿</span>
       <label title="Fondo">◐ <input data-tco="opacity" type="range" min="0" max="80" step="5"></label>
       <label title="Texto">Aa <input data-tco="fontScale" type="range" min="75" max="150" step="5"></label>
-      <button type="button" data-tco="reset" title="Restaurar">↺</button>
-      <button type="button" data-tco="close" title="Cerrar">×</button>`;
+      <button type="button" data-tco="reset" title="Restablecer posición y tamaño">↺</button>
+      <button type="button" data-tco="close" title="Cerrar">×</button>
+      <span class="tco-confirm" hidden>¿Restablecer posición y tamaño?
+        <button type="button" data-tco="confirm-reset">Sí</button><button type="button" data-tco="cancel-reset">No</button></span>`;
     for (const input of toolbar.querySelectorAll("input")) input.addEventListener("change", syncWriter.flush);
     toolbar.querySelector("[data-tco='opacity']").addEventListener("input", (e) => storageSet({ opacity: Number(e.target.value) / 100 }));
     toolbar.querySelector("[data-tco='fontScale']").addEventListener("input", (e) => storageSet({ fontScale: Number(e.target.value) / 100 }));
-    toolbar.querySelector("[data-tco='reset']").addEventListener("click", () => {
+    // Restablecer pide confirmación en la propia barra (un confirm() nativo
+    // sacaría al reproductor de pantalla completa).
+    const confirm = toolbar.querySelector(".tco-confirm");
+    let confirmTimer = 0;
+    const askReset = (asking) => {
+      clearTimeout(confirmTimer);
+      toolbar.classList.toggle("is-confirming", asking);
+      confirm.hidden = !asking;
+      if (asking) confirmTimer = setTimeout(() => askReset(false), 6000);
+    };
+    toolbar.querySelector("[data-tco='reset']").addEventListener("click", () => askReset(true));
+    toolbar.querySelector("[data-tco='cancel-reset']").addEventListener("click", () => askReset(false));
+    toolbar.querySelector("[data-tco='confirm-reset']").addEventListener("click", () => {
+      askReset(false);
       const key = Core.rectKey(state.mode);
       storageSet({ [key]: { ...Core.DEFAULTS[key] } });
     });
     toolbar.querySelector("[data-tco='close']").addEventListener("click", () => storageSet({ enabled: false }));
-    toolbar.querySelector(".tco-grip").addEventListener("pointerdown", (e) => startPointer(e, "drag"));
     return toolbar;
   }
 
@@ -519,6 +532,11 @@
 
   function handleComposerShortcut(event) {
     if (state.shutdown) return;
+    if (event.key === "Escape" && state.userCard) {
+      event.preventDefault();
+      closeUserCard();
+      return;
+    }
     if (event.key === "Escape" && state.composerOpen) {
       event.preventDefault();
       closeComposer();
@@ -539,7 +557,8 @@
       host.id = "tco-overlay";
       host.setAttribute("aria-label", "Mensajes del chat de Twitch");
       host.addEventListener("pointerdown", (event) => {
-        if (event.target.closest(".tco-toolbar, .tco-resize, .tco-jump")) return;
+        // La barra se arrastra como el resto de la caja, salvo sus controles.
+        if (event.target.closest(".tco-toolbar label, .tco-toolbar button, .tco-resize, .tco-jump, .tco-name, .tco-reply")) return;
         // La barra de scroll de la lista no debe iniciar un arrastre de la caja.
         if (event.target === state.list && event.offsetX >= state.list.clientWidth) return;
         startPointer(event, "drag");
@@ -564,11 +583,18 @@
         document.addEventListener("pointerup", () => { state.scrollbarHeld = false; markUserScroll(); }, { once: true });
       });
       list.addEventListener("mouseover", (event) => {
-        const emote = event.target.closest?.(".tco-emote");
-        if (emote) showEmoteTooltip(emote);
+        const image = event.target.closest?.(".tco-emote, .tco-badge");
+        if (image) showEmoteTooltip(image);
       });
       list.addEventListener("mouseout", (event) => {
-        if (event.target.closest?.(".tco-emote") && !event.relatedTarget?.closest?.(".tco-emote")) hideEmoteTooltip();
+        const selector = ".tco-emote, .tco-badge";
+        if (event.target.closest?.(selector) && event.relatedTarget?.closest?.(selector) !== event.target.closest(selector)) hideEmoteTooltip();
+      });
+      list.addEventListener("click", (event) => {
+        const name = event.target.closest?.(".tco-name");
+        if (name) openUserCard(name);
+        const reply = event.target.closest?.(".tco-reply[data-parent-id]");
+        if (reply) jumpToMessage(reply.dataset.parentId);
       });
       // Si la caja cambia de alto (p. ej. al aparecer los controles) o un emote
       // termina de cargar y alarga su mensaje, sigue pegada abajo.
@@ -614,6 +640,7 @@
 
   function unmount() {
     hideEmoteTooltip();
+    closeUserCard();
     state.host?.remove();
     state.host = state.list = state.composer = null;
     state.composerOpen = false;
@@ -629,6 +656,8 @@
     hideEmoteTooltip();
     state.seen.clear();
     state.vodQueue = [];
+    state.userHistory.clear();
+    closeUserCard();
     state.list?.replaceChildren();
   }
 
@@ -723,7 +752,7 @@
   function openPopups() {
     const root = document.fullscreenElement || document;
     return [...root.querySelectorAll(SELECTORS.popups.join(","))]
-      .filter((element) => !state.host?.contains(element) && isVisible(element, true))
+      .filter((element) => !state.host?.contains(element) && element !== state.userCard && isVisible(element, true))
       .map((element) => element.getBoundingClientRect())
       .filter((box) => box.width > 0 && box.height > 0);
   }
@@ -1197,12 +1226,14 @@
   // Las insignias globales se piden una vez; las del canal (subs, bits…) pisan a las globales.
   async function loadBadges(roomId) {
     const generation = state.emotesGeneration;
-    const fields = "setID version title imageURL(size: DOUBLE)";
+    const fields = "setID version title imageURL(size: DOUBLE) large: imageURL(size: QUADRUPLE)";
     const query = roomId
       ? { query: `query($id: ID!) { user(id: $id) { broadcastBadges { ${fields} } } }`, variables: { id: roomId } }
       : { query: `query { badges { ${fields} } }` };
     try {
-      const response = await fetch("https://gql.twitch.tv/gql", { method: "POST", headers: GQL_HEADERS, body: JSON.stringify(query) });
+      // Con Accept-Language Twitch devuelve los títulos traducidos («Moderador»…).
+      const headers = { ...GQL_HEADERS, "Accept-Language": navigator.language || "es-ES" };
+      const response = await fetch("https://gql.twitch.tv/gql", { method: "POST", headers, body: JSON.stringify(query) });
       if (!response.ok) return;
       const result = await response.json();
       if (generation !== state.emotesGeneration) return;
@@ -1211,7 +1242,7 @@
         if (!badge?.setID || !badge.imageURL) continue;
         const key = `${badge.setID}/${badge.version}`;
         if (!roomId && state.badges.get(key)?.channel) continue;
-        state.badges.set(key, { src: badge.imageURL, title: badge.title || badge.setID, channel: Boolean(roomId) });
+        state.badges.set(key, { src: badge.imageURL, large: badge.large || badge.imageURL, title: badge.title || badge.setID, channel: Boolean(roomId) });
       }
       rerenderMessages();
     } catch (_) { /* Sin insignias, los mensajes se muestran igual. */ }
@@ -1219,14 +1250,19 @@
 
   function renderBadges(row, message) {
     row.querySelector(".tco-badges")?.remove();
-    const images = (message.badges || []).map((badge) => state.badges.get(`${badge.setID}/${badge.version}`)).filter(Boolean).map((badge) => {
+    const images = (message.badges || []).map((badge) => {
+      const info = state.badges.get(`${badge.setID}/${badge.version}`);
+      if (!info) return null;
       const image = document.createElement("img");
       image.className = "tco-badge";
-      image.src = badge.src;
-      image.alt = badge.title;
-      image.title = badge.title;
+      image.src = info.src;
+      image.alt = info.title;
+      // Misma ficha que los emotes, como la de Twitch al pasar el ratón.
+      const months = Number(message.badgeInfo?.[badge.setID]);
+      const detail = badge.setID === "subscriber" && months > 0 ? `${months} ${months === 1 ? "mes" : "meses"} suscrito` : "";
+      image._tcoEmote = { name: info.title, large: info.large, provider: "", scope: detail, badge: true };
       return image;
-    });
+    }).filter(Boolean);
     if (!images.length) return;
     const holder = document.createElement("span");
     holder.className = "tco-badges";
@@ -1285,12 +1321,16 @@
     preview.alt = "";
     const name = document.createElement("strong");
     name.textContent = info.name;
-    const provider = document.createElement("span");
-    provider.className = "tco-tooltip-provider";
-    provider.textContent = info.provider;
     const title = document.createElement("div");
     title.className = "tco-tooltip-title";
-    title.append(name, provider);
+    title.append(name);
+    if (info.provider) {
+      const provider = document.createElement("span");
+      provider.className = "tco-tooltip-provider";
+      provider.textContent = info.provider;
+      title.append(provider);
+    }
+    tooltip.classList.toggle("is-badge", Boolean(info.badge));
     const lines = [info.original && `Alias de ${info.original}`, info.owner && `por ${info.owner}`, info.scope].filter(Boolean).map((text) => {
       const line = document.createElement("span");
       line.textContent = text;
@@ -1308,6 +1348,122 @@
 
   function hideEmoteTooltip() {
     state.tooltip?.remove();
+  }
+
+  // ---------- Ficha de usuario ----------
+
+  // Como la tarjeta de Twitch al pulsar un nombre: banner, avatar, insignias,
+  // antigüedad de la cuenta, seguidores y su historial (el nombre abre el perfil).
+  function openUserCard(nameElement) {
+    const message = nameElement.closest(".tco-message")?._tcoMessage;
+    const login = (message?.login || "").toLowerCase();
+    if (!/^[a-z0-9_]{1,25}$/.test(login)) return;
+    if (state.userCard?.dataset.login === login) { closeUserCard(); return; }
+    closeUserCard();
+    hideEmoteTooltip();
+    const card = document.createElement("div");
+    card.id = "tco-user-card";
+    card.dataset.login = login;
+    card.setAttribute("role", "dialog");
+    card.setAttribute("aria-label", `Perfil de ${message.displayName}`);
+    card.innerHTML = `
+      <div class="tco-card-banner"></div>
+      <button type="button" class="tco-card-close" title="Cerrar">×</button>
+      <div class="tco-card-head"><img class="tco-card-avatar" alt=""><div>
+        <a class="tco-card-name" target="_blank" rel="noopener noreferrer"></a>
+        <div class="tco-card-badges"></div></div></div>
+      <div class="tco-card-info"></div>
+      <div class="tco-card-divider">${state.vodId ? "Mensajes en este vídeo" : "Mensajes en este chat"}</div>
+      <div class="tco-card-history"><span class="tco-history-empty">Todavía no hay mensajes suyos.</span></div>`;
+    const name = card.querySelector(".tco-card-name");
+    name.textContent = message.displayName;
+    name.href = `https://www.twitch.tv/${login}`;
+    name.title = "Abrir perfil";
+    const badges = nameElement.closest(".tco-message").querySelector(".tco-badges");
+    if (badges) card.querySelector(".tco-card-badges").append(...[...badges.children].map((badge) => {
+      const copy = badge.cloneNode();
+      copy._tcoEmote = badge._tcoEmote;
+      return copy;
+    }));
+    card.querySelector(".tco-card-close").addEventListener("click", closeUserCard);
+    const imageSelector = ".tco-badge, .tco-emote";
+    card.addEventListener("mouseover", (event) => { const image = event.target.closest?.(imageSelector); if (image) showEmoteTooltip(image); });
+    card.addEventListener("mouseout", (event) => { if (event.target.closest?.(imageSelector)) hideEmoteTooltip(); });
+    card.querySelector(".tco-card-history").addEventListener("click", (event) => {
+      const row = event.target.closest(".tco-history-row");
+      if (row) jumpToMessage(row.dataset.messageId);
+    });
+    state.userCard = card;
+    (document.fullscreenElement || document.body).append(card);
+    for (const entry of state.userHistory.get(login) || []) appendHistoryRow(card, entry);
+    card._tcoAnchor = nameElement.getBoundingClientRect();
+    placeUserCard();
+    document.addEventListener("pointerdown", closeUserCardOutside, true);
+    loadUserCard(card, login);
+  }
+
+  // Se recoloca al llegar los datos, porque la ficha crece.
+  function placeUserCard() {
+    const card = state.userCard;
+    if (!card) return;
+    const anchor = card._tcoAnchor;
+    const box = card.getBoundingClientRect();
+    const left = Math.min(Math.max(8, anchor.left), innerWidth - box.width - 8);
+    const below = anchor.bottom + 6;
+    card.style.left = `${left}px`;
+    const top = below + box.height <= innerHeight - 8 ? below : anchor.top - box.height - 6;
+    card.style.top = `${Math.max(8, Math.min(top, innerHeight - box.height - 8))}px`;
+  }
+
+  async function loadUserCard(card, login) {
+    const info = card.querySelector(".tco-card-info");
+    info.textContent = "Cargando…";
+    try {
+      const response = await fetch("https://gql.twitch.tv/gql", {
+        method: "POST",
+        headers: GQL_HEADERS,
+        body: JSON.stringify({
+          query: "query($login: String!) { user(login: $login) { profileImageURL(width: 70) bannerImageURL createdAt description followers { totalCount } } }",
+          variables: { login }
+        })
+      });
+      const user = (await response.json())?.data?.user;
+      if (state.userCard !== card) return;
+      if (!user) { info.textContent = "No se ha encontrado la cuenta."; return; }
+      if (user.profileImageURL) card.querySelector(".tco-card-avatar").src = user.profileImageURL;
+      if (user.bannerImageURL) card.querySelector(".tco-card-banner").style.backgroundImage = `url("${user.bannerImageURL}")`;
+      const lines = [];
+      if (user.createdAt) {
+        const created = new Date(user.createdAt).toLocaleDateString(navigator.language || "es-ES", { day: "numeric", month: "long", year: "numeric" });
+        lines.push(`Cuenta creada el ${created}`);
+      }
+      const followers = user.followers?.totalCount;
+      if (Number.isFinite(followers)) lines.push(`${followers.toLocaleString(navigator.language || "es-ES")} ${followers === 1 ? "seguidor" : "seguidores"}`);
+      info.replaceChildren(...lines.map((text) => {
+        const line = document.createElement("span");
+        line.textContent = text;
+        return line;
+      }));
+      if (user.description) {
+        const description = document.createElement("p");
+        description.textContent = user.description;
+        info.append(description);
+      }
+      placeUserCard();
+    } catch (_) {
+      if (state.userCard === card) info.textContent = "No se ha podido cargar el perfil.";
+    }
+  }
+
+  function closeUserCardOutside(event) {
+    if (!state.userCard || state.userCard.contains(event.target) || event.target.closest?.(".tco-name")) return;
+    closeUserCard();
+  }
+
+  function closeUserCard() {
+    state.userCard?.remove();
+    state.userCard = null;
+    document.removeEventListener("pointerdown", closeUserCardOutside, true);
   }
 
   // ---------- Desplazamiento por el historial ----------
@@ -1331,6 +1487,90 @@
       state.unseenCount = 0;
       state.jumpButton.hidden = true;
     }
+  }
+
+  // Lleva al mensaje al que responde otro (o a uno del historial de la ficha)
+  // y lo resalta un momento, para leer el chat de ese instante.
+  function jumpToMessage(id) {
+    const row = id && [...(state.list?.children || [])].find((element) => element.dataset.messageId === id);
+    if (!row || row.hidden) {
+      showToast("Ese mensaje ya no está en el chat");
+      return;
+    }
+    // Deja de seguir el chat al momento (si no, el siguiente mensaje devolvería
+    // la lista abajo) y muestra el botón para volver al final.
+    state.followChat = false;
+    state.userScrollAt = performance.now();
+    if (state.jumpButton) {
+      state.jumpButton.textContent = state.unseenCount ? state.jumpButton.textContent : "↓ Volver al final";
+      state.jumpButton.hidden = false;
+    }
+    const list = state.list;
+    list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - (list.clientHeight - row.offsetHeight) / 2;
+    row.classList.remove("is-highlighted");
+    void row.offsetWidth;
+    row.classList.add("is-highlighted");
+    setTimeout(() => row.classList.remove("is-highlighted"), 2200);
+  }
+
+  function showToast(text) {
+    if (!state.host) return;
+    state.host.querySelector(".tco-toast")?.remove();
+    const toast = document.createElement("div");
+    toast.className = "tco-toast";
+    toast.setAttribute("role", "status");
+    toast.textContent = text;
+    state.host.append(toast);
+    setTimeout(() => toast.remove(), 2500);
+  }
+
+  const MAX_USER_HISTORY = 100;
+
+  // Guarda los mensajes de cada usuario vistos en esta sesión para la ficha.
+  function rememberUserMessage(message) {
+    const login = (message.login || "").toLowerCase();
+    if (!login) return;
+    const entry = { message, at: state.vodId ? null : Date.now() };
+    const history = state.userHistory.get(login) || [];
+    state.userHistory.delete(login);
+    history.push(entry);
+    if (history.length > MAX_USER_HISTORY) history.shift();
+    state.userHistory.set(login, history);
+    trimCollection(state.userHistory, 500);
+    if (state.userCard?.dataset.login === login) appendHistoryRow(state.userCard, entry, true);
+  }
+
+  function formatHistoryTime(entry) {
+    if (entry.at) return new Date(entry.at).toLocaleTimeString(navigator.language || "es-ES", { hour: "2-digit", minute: "2-digit" });
+    const total = Math.max(0, Math.floor(entry.message.offset || 0));
+    const [h, m, s] = [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60];
+    return `${h ? `${h}:` : ""}${String(m).padStart(h ? 2 : 1, "0")}:${String(s).padStart(2, "0")}`;
+  }
+
+  function appendHistoryRow(card, entry, live = false) {
+    const list = card.querySelector(".tco-card-history");
+    if (!list) return;
+    const stuck = list.scrollHeight - list.scrollTop - list.clientHeight < 24;
+    const { message } = entry;
+    const row = document.createElement("div");
+    row.className = "tco-history-row";
+    row.dataset.messageId = message.id;
+    row.title = "Ver en el chat";
+    const time = document.createElement("span");
+    time.className = "tco-history-time";
+    time.textContent = formatHistoryTime(entry);
+    const name = document.createElement("span");
+    name.className = "tco-name";
+    name.style.color = message.color;
+    name.textContent = `${message.displayName}:`;
+    const body = document.createElement("span");
+    renderBody(body, message);
+    row.append(time, name, document.createTextNode(" "), body);
+    renderBadges(row, message);
+    list.querySelector(".tco-history-empty")?.remove();
+    list.append(row);
+    if (list.children.length > MAX_USER_HISTORY) list.firstElementChild.remove();
+    if (!live || stuck) list.scrollTop = list.scrollHeight;
   }
 
   function scrollChatToBottom() {
@@ -1391,6 +1631,10 @@
       const reply = document.createElement("div");
       reply.className = "tco-reply";
       reply.textContent = `↪ Respondiendo a @${message.reply.displayName}: ${message.reply.body}`;
+      if (message.reply.id) {
+        reply.dataset.parentId = message.reply.id;
+        reply.title = "Ir al mensaje original";
+      }
       row.append(reply);
     }
     const name = document.createElement("span");
@@ -1403,6 +1647,7 @@
     row.append(name, document.createTextNode(" "), body);
     renderBadges(row, message);
     rememberChatter(message.displayName);
+    rememberUserMessage(message);
     state.list.append(row);
     const limit = state.followChat ? MAX_MESSAGES : MAX_BACKLOG;
     while (state.list.children.length > limit) {

@@ -10,7 +10,9 @@ test("limita opacidad, texto y geometría", () => {
   const prefs = Core.sanitizePrefs({ opacity: 4, fontScale: 0.1, theatreRect: { x: 99, y: -4, width: 90, height: 10 } });
   assert.equal(prefs.opacity, 0.8);
   assert.equal(prefs.fontScale, 0.75);
-  assert.deepEqual(prefs.theatreRect, { x: 40, y: 0, width: 60, height: 30 });
+  assert.deepEqual(prefs.theatreRect, { x: 10, y: 0, width: 90, height: 10 });
+  const tiny = Core.sanitizePrefs({ theatreRect: { x: 50, y: 50, width: 0, height: 200 } }).theatreRect;
+  assert.deepEqual(tiny, { x: 50, y: 0, width: 3, height: 100 });
 });
 
 test("detecta modo y elige su geometría", () => {
@@ -36,8 +38,10 @@ test("analiza mensajes IRC con nombre, color y emotes", () => {
   const line = "@color=#9147FF;display-name=Josh;emotes=25:5-9;id=abc;user-id=42 :josh!josh@josh.tmi.twitch.tv PRIVMSG #canal :hola Kappa";
   assert.deepEqual(Core.parseIrcMessage(line), {
     id: "abc", userId: "42", login: "josh", displayName: "Josh", color: "#9147FF",
-    emotes: "25:5-9", text: "hola Kappa", action: false, badges: [], reply: null
+    emotes: "25:5-9", text: "hola Kappa", action: false, badges: [], badgeInfo: {}, reply: null
   });
+  const sub = Core.parseIrcMessage("@badge-info=subscriber/14;badges=subscriber/12;id=s :ana!ana@ana.tmi.twitch.tv PRIVMSG #canal :hola");
+  assert.deepEqual(sub.badgeInfo, { subscriber: "14" });
   assert.deepEqual(Core.twitchEmoteRanges("25:5-9/1902:11-15"), [
     { id: "25", start: 5, end: 9 }, { id: "1902", start: 11, end: 15 }
   ]);
@@ -134,7 +138,7 @@ test("lee insignias y respuestas de los mensajes IRC", () => {
   const line = "@badges=subscriber/12,moderator/1;display-name=Ana;id=r1;reply-parent-display-name=Josh;reply-parent-msg-body=hola\\sa\\stodos;reply-parent-msg-id=p1;reply-parent-user-login=josh;user-id=7 :ana!ana@ana.tmi.twitch.tv PRIVMSG #canal :@Josh qué tal";
   const message = Core.parseIrcMessage(line);
   assert.deepEqual(message.badges, [{ setID: "subscriber", version: "12" }, { setID: "moderator", version: "1" }]);
-  assert.deepEqual(message.reply, { login: "josh", displayName: "Josh", body: "hola a todos" });
+  assert.deepEqual(message.reply, { id: "p1", login: "josh", displayName: "Josh", body: "hola a todos" });
   assert.equal(message.text, "qué tal");
 });
 

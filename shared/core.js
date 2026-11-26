@@ -42,8 +42,10 @@
 
   function sanitizeRect(rect, fallback) {
     const source = rect && typeof rect === "object" ? rect : fallback;
-    const width = clamp(source.width, 20, 60);
-    const height = clamp(source.height, 30, 95);
+    // Cualquier tamaño dentro del reproductor; el mínimo solo evita que la caja
+    // desaparezca del todo y no se pueda volver a agarrar.
+    const width = clamp(source.width, 3, 100);
+    const height = clamp(source.height, 3, 100);
     return {
       x: clamp(source.x, 0, 100 - width),
       y: clamp(source.y, 0, 100 - height),
@@ -107,6 +109,7 @@
     const tags = parseTags(tagged[1]);
     const action = tagged[3].startsWith("\u0001ACTION ");
     const reply = tags["reply-parent-msg-id"] ? {
+      id: tags["reply-parent-msg-id"],
       login: tags["reply-parent-user-login"] || "",
       displayName: tags["reply-parent-display-name"] || tags["reply-parent-user-login"] || "",
       body: tags["reply-parent-msg-body"] || ""
@@ -123,6 +126,7 @@
       text: content.text,
       action,
       badges: parseBadges(tags.badges),
+      badgeInfo: Object.fromEntries(parseBadges(tags["badge-info"]).map((badge) => [badge.setID, badge.version])),
       reply
     };
   }
