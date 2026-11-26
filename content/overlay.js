@@ -1373,8 +1373,9 @@
         <a class="tco-card-name" target="_blank" rel="noopener noreferrer"></a>
         <div class="tco-card-badges"></div></div></div>
       <div class="tco-card-info"></div>
-      <div class="tco-card-divider">${state.vodId ? "Mensajes en este vídeo" : "Mensajes en este chat"}</div>
+      <div class="tco-card-divider"></div>
       <div class="tco-card-history"><span class="tco-history-empty">Todavía no hay mensajes suyos.</span></div>`;
+    card.querySelector(".tco-card-divider").textContent = state.vodId ? "Mensajes en este vídeo" : "Mensajes en este chat";
     const name = card.querySelector(".tco-card-name");
     name.textContent = message.displayName;
     name.href = `https://www.twitch.tv/${login}`;
