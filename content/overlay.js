@@ -651,6 +651,12 @@
     if (barTop !== null) height = Math.max(0, Math.min(height, barTop - 6 - top));
     const left = playerRect.left + playerRect.width * rect.x / 100;
     const width = playerRect.width * rect.width / 100;
+    // Algunas extensiones (7TV, FFZ…) dejan en modo teatro la cabecera y la
+    // ficha del canal por encima del reproductor: se recorta hasta lo visible.
+    if (!state.dragging) {
+      const bottom = visiblePlayerBottom(left + width / 2, top, top + height);
+      height = Math.max(0, Math.min(height, bottom - 6 - top));
+    }
     state.host.classList.toggle("is-dragging", Boolean(state.dragging));
     // Si un menú del reproductor (ajustes, calidad…) se cruza con la caja, la
     // caja se oculta y deja pasar los clics hasta que el menú se cierre.
@@ -687,6 +693,31 @@
       .filter((box) => box.height > 0)
       .map((box) => box.top);
     return tops.length ? Math.min(...tops) : null;
+  }
+
+  // ¿Lo que se ve en (x, y) es el reproductor? Se ignora el propio overlay.
+  function playerVisibleAt(player, x, y) {
+    const hit = document.elementsFromPoint(x, y).find((element) => !state.host?.contains(element));
+    return Boolean(hit && (player.contains(hit) || hit.contains(player)));
+  }
+
+  // Límite inferior real del reproductor en la columna x: lo que otra pieza de
+  // la página tapa por abajo (o lo que queda fuera de la ventana) no cuenta.
+  function visiblePlayerBottom(x, top, bottom) {
+    const player = first(SELECTORS.player);
+    bottom = Math.min(bottom, innerHeight);
+    if (!player || bottom <= top || x < 0 || x >= innerWidth) return bottom;
+    if (playerVisibleAt(player, x, bottom - 1)) return bottom;
+    // Búsqueda binaria: la zona tapada es una franja continua desde abajo.
+    let low = top;
+    let high = bottom - 1;
+    if (!playerVisibleAt(player, x, Math.max(0, low))) return bottom;
+    while (high - low > 2) {
+      const middle = (low + high) / 2;
+      if (playerVisibleAt(player, x, middle)) low = middle;
+      else high = middle;
+    }
+    return Math.floor(low) + 1;
   }
 
   function openPopups() {
