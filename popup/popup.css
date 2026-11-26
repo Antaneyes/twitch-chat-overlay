@@ -18,3 +18,4 @@ button { cursor: pointer; } button:hover { background: #3a3a42; border-color: #9
 .filters .switch-row { font-size: 13px; }
 textarea { background: #2f2f35; border: 1px solid #46464d; border-radius: 5px; color: #efeff1; font: 12px/1.4 Inter,Arial,sans-serif; padding: 6px 8px; resize: vertical; }
 textarea:focus { border-color: #9147ff; outline: none; }
+#reset.is-confirming { background: #9147ff; border-color: #9147ff; font-weight: 600; }

@@ -86,7 +86,18 @@
   bindSlider("width", (value) => resizePatch("width", value));
   bindSlider("height", (value) => resizePatch("height", value));
   elements.rectKey.addEventListener("change", () => render(current));
+  // Restablecer pide una segunda pulsación, como el botón de la caja.
+  let confirmTimer = 0;
+  const resetLabel = elements.reset.textContent;
+  const askReset = (asking) => {
+    clearTimeout(confirmTimer);
+    elements.reset.classList.toggle("is-confirming", asking);
+    elements.reset.textContent = asking ? "¿Seguro? Pulsa otra vez para restablecer" : resetLabel;
+    if (asking) confirmTimer = setTimeout(() => askReset(false), 4000);
+  };
   elements.reset.addEventListener("click", () => {
+    if (!elements.reset.classList.contains("is-confirming")) { askReset(true); return; }
+    askReset(false);
     // Restablece aspecto y posición; los filtros se conservan.
     const { hideBots, hideCommands, hiddenUsers, ...defaults } = Core.DEFAULTS;
     const reset = { ...defaults, enabled: true, theatreRect: { ...Core.DEFAULTS.theatreRect }, fullscreenRect: { ...Core.DEFAULTS.fullscreenRect }, autoOverlayVersion: 2 };
