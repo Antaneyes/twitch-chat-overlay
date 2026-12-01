@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Overchat – Floating Chat for Twitch",
   "short_name": "Overchat",
-  "version": "1.4.6",
+  "version": "1.4.7",
   "description": "Chat de Twitch transparente sobre el vídeo (directos y VODs) con emotes de 7TV, BTTV y FFZ. Escribe sin salir de pantalla completa.",
   "permissions": [
     "storage"
