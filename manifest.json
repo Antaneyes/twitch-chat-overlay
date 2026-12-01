@@ -41,6 +41,11 @@
       ],
       "js": [
         "shared/core.js",
+        "content/state.js",
+        "content/emotes.js",
+        "content/cards.js",
+        "content/composer.js",
+        "content/feeds.js",
         "content/overlay.js"
       ],
       "run_at": "document_idle"

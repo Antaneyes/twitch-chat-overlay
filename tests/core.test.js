@@ -108,8 +108,8 @@ test("agrupa escrituras de preferencias", () => {
 });
 
 test("decodifica escapes de etiquetas IRC", () => {
-  assert.deepEqual(Core.parseTags("display-name=Hola\\sMundo;custom=uno\\:dos"), {
-    "display-name": "Hola Mundo", custom: "uno;dos"
+  assert.deepEqual(Core.parseTags("display-name=Hola\\sMundo;custom=uno\\:dos;escaped=\\\\s\\\\:\\\\\\\\"), {
+    "display-name": "Hola Mundo", custom: "uno;dos", escaped: "\\s\\:\\\\"
   });
 });
 
@@ -172,4 +172,65 @@ test("autocompleta palabras", () => {
   assert.deepEqual(Core.wordBeforeCursor("hola ", 5), { start: 5, word: "" });
   assert.deepEqual(Core.findCompletions("ke", ["KEKW", "kekw", "KEK", "Kappa", "keK"]), ["keK", "kekw", "KEK", "KEKW"]);
   assert.deepEqual(Core.findCompletions("", ["a"]), []);
+});
+
+test("valida URLs seguras https", () => {
+  assert.equal(Core.safeHttpsUrl("https://static-cdn.jtvnw.net/banner.png"), "https://static-cdn.jtvnw.net/banner.png");
+  assert.equal(Core.safeHttpsUrl("//cdn.7tv.app/emote/1/2x.webp"), "https://cdn.7tv.app/emote/1/2x.webp");
+  assert.equal(Core.safeHttpsUrl("http://example.com/a.png"), "");
+  assert.equal(Core.safeHttpsUrl("javascript:alert(1)"), "");
+  assert.equal(Core.safeHttpsUrl(""), "");
+});
+
+test("analiza emotes de 7TV, BTTV y FFZ", () => {
+  const sevenTv = Core.parseEmoteSet("7TV", {
+    emote_set: {
+      emotes: [
+        {
+          name: "CAT",
+          data: {
+            name: "catJAM",
+            owner: { display_name: "Ana" },
+            host: { url: "//cdn.7tv.app/emote/1", files: [{ name: "1x.webp" }, { name: "2x.webp" }, { name: "4x.webp" }] }
+          }
+        },
+        { name: "broken", data: {} }
+      ]
+    }
+  }, true);
+  assert.deepEqual(sevenTv, [[
+    "CAT",
+    { src: "https://cdn.7tv.app/emote/1/2x.webp", large: "https://cdn.7tv.app/emote/1/4x.webp", owner: "Ana", original: "catJAM" }
+  ]]);
+
+  const bttv = Core.parseEmoteSet("BTTV", {
+    channelEmotes: [{ id: "abc", code: "PepeD", user: { displayName: "Josh" } }],
+    sharedEmotes: [{ id: "def", code: "KEKW" }]
+  }, true);
+  assert.deepEqual(bttv, [
+    ["PepeD", { src: "https://cdn.betterttv.net/emote/abc/2x.webp", large: "https://cdn.betterttv.net/emote/abc/3x.webp", owner: "Josh" }],
+    ["KEKW", { src: "https://cdn.betterttv.net/emote/def/2x.webp", large: "https://cdn.betterttv.net/emote/def/3x.webp", owner: "" }]
+  ]);
+
+  const ffz = Core.parseEmoteSet("FFZ", {
+    default_sets: [3],
+    sets: {
+      3: {
+        emoticons: [{ name: "OMEGALUL", urls: { 1: "//cdn.frankerfacez.com/1", 2: "//cdn.frankerfacez.com/2", 4: "//cdn.frankerfacez.com/4" }, owner: { display_name: "Mod" } }]
+      }
+    }
+  }, false);
+  assert.deepEqual(ffz, [[
+    "OMEGALUL",
+    { src: "https://cdn.frankerfacez.com/2", large: "https://cdn.frankerfacez.com/4", owner: "Mod" }
+  ]]);
+});
+
+test("detecta proveedor y URL grande de emotes del DOM", () => {
+  assert.deepEqual(Core.domEmoteInfo("https://cdn.7tv.app/emote/1/2x.webp"), {
+    provider: "7TV", scope: "", large: "https://cdn.7tv.app/emote/1/4x.webp"
+  });
+  assert.deepEqual(Core.domEmoteInfo("https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/1.0"), {
+    provider: "Twitch", scope: "Emote de Twitch", large: "https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/3.0"
+  });
 });

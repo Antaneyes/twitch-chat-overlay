@@ -92,8 +92,10 @@
     return total > 0 ? (Number(delta) / total) * 100 : 0;
   }
 
+  const TAG_ESCAPES = { ":": ";", s: " ", "\\": "\\", r: "\r", n: "\n" };
+
   function decodeTag(value = "") {
-    return value.replace(/\\s/g, " ").replace(/\\:/g, ";").replace(/\\r/g, "\r").replace(/\\n/g, "\n").replace(/\\\\/g, "\\");
+    return String(value).replace(/\\([:s\\rn])/g, (_, ch) => TAG_ESCAPES[ch]);
   }
 
   function parseTags(source = "") {
@@ -308,10 +310,65 @@
     };
   }
 
+  // Valida que una URL sea https:// antes de usarla en CSS o atributos.
+  function safeHttpsUrl(url) {
+    try {
+      const parsed = new URL(String(url || "").replace(/^\/\//, "https://"));
+      return parsed.protocol === "https:" ? parsed.href : "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  // Si dos proveedores usan el mismo nombre, los del canal pisan a los globales
+  // y, a igualdad, 7TV > BTTV > FFZ (el mismo orden que usan las extensiones).
+  const EMOTE_PRIORITY = Object.freeze({ FFZ: 1, BTTV: 2, "7TV": 3 });
+  const httpsUrl = (url) => String(url || "").replace(/^\/\//, "https://");
+
+  function parseEmoteSet(provider, data, channel = false) {
+    if (!data) return [];
+    if (provider === "7TV") {
+      return ((channel ? data.emote_set?.emotes : data.emotes) || []).map((emote) => {
+        const host = emote.data?.host;
+        const webp = (host?.files || []).filter((item) => item.name.endsWith(".webp"));
+        const file = webp.find((item) => item.name === "2x.webp") || webp[0];
+        if (!host?.url || !file) return null;
+        const large = webp.find((item) => item.name === "4x.webp") || webp.at(-1);
+        return [emote.name, {
+          src: httpsUrl(`${host.url}/${file.name}`), large: httpsUrl(`${host.url}/${large.name}`),
+          owner: emote.data?.owner?.display_name || emote.data?.owner?.username || "",
+          original: emote.data?.name && emote.data.name !== emote.name ? emote.data.name : ""
+        }];
+      }).filter(Boolean);
+    }
+    if (provider === "BTTV") {
+      const list = channel ? [...(data.channelEmotes || []), ...(data.sharedEmotes || [])] : (Array.isArray(data) ? data : []);
+      return list.filter((emote) => emote?.code && emote?.id).map((emote) => [emote.code, {
+        src: `https://cdn.betterttv.net/emote/${emote.id}/2x.webp`, large: `https://cdn.betterttv.net/emote/${emote.id}/3x.webp`,
+        owner: emote.user?.displayName || ""
+      }]);
+    }
+    if (provider === "FFZ") {
+      const setIds = channel ? Object.keys(data.sets || {}) : (data.default_sets || []).map(String);
+      return setIds.flatMap((id) => data.sets?.[id]?.emoticons || []).map((emote) => {
+        const urls = emote.animated || emote.urls || {};
+        const src = urls["2"] || urls["1"];
+        return src && emote.name ? [emote.name, { src: httpsUrl(src), large: httpsUrl(urls["4"] || src), owner: emote.owner?.display_name || "" }] : null;
+      }).filter(Boolean);
+    }
+    return [];
+  }
+
+  function domEmoteInfo(src = "") {
+    const value = String(src || "");
+    const provider = /7tv\.app/.test(value) ? "7TV" : /betterttv/.test(value) ? "BTTV" : /frankerfacez/.test(value) ? "FFZ" : "Twitch";
+    return { provider, scope: provider === "Twitch" ? "Emote de Twitch" : "", large: value.replace(/\/[123]x\.(webp|avif|png|gif)$/, "/4x.$1").replace(/\/[12]\.0$/, "/3.0") };
+  }
+
   return {
     DEFAULTS, clamp, sanitizeRect, sanitizePrefs, modeFor, videoIdFromPath, channelFromPath, rectKey, pixelDeltaToPercent,
     KNOWN_BOTS, parseUserList, stripReplyMention, parseBadges, isMention, shouldHideMessage, wordBeforeCursor, findCompletions,
     parseTags, parseIrcMessage, parseModeration, formatDuration, moderationLabel, describeRoomState, twitchEmoteRanges, splitTwitchEmotes,
-    normalizeVodComment, createPatchWriter
+    normalizeVodComment, createPatchWriter, safeHttpsUrl, EMOTE_PRIORITY, parseEmoteSet, domEmoteInfo
   };
 });
