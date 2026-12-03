@@ -161,6 +161,9 @@
       }
       return false;
     }
+    // El canal tiene Stream Rewind oficial: precarga el ID y createdAt del VOD
+    // en curso para detectar y sincronizar el rewind al instante.
+    ensureLiveVod(channel);
     const next = Core.nativeRewindState(info, state.nativeRewinding);
     const changed = next.rewinding !== state.nativeRewinding;
     state.nativeRewinding = next.rewinding;
@@ -169,7 +172,6 @@
       if (!state.nativeRewindAnchor || state.nativeRewindAnchor.seekbarOffset !== next.offset) {
         state.nativeRewindAnchor = { seekbarOffset: next.offset, videoTime: video?.currentTime || 0 };
       }
-      ensureLiveVod(channel);
     } else {
       state.nativeRewindAnchor = null;
     }

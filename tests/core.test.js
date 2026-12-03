@@ -262,4 +262,10 @@ test("detecta estado del Stream Rewind oficial con histéresis", () => {
   assert.deepEqual(Core.nativeRewindState({ current: 1200, duration: null, jumpToLive: true }, false), {
     rewinding: true, offset: 1200
   });
+  assert.deepEqual(Core.nativeRewindState({ current: 0, duration: null, playedPct: 45, jumpToLive: false }, false), {
+    rewinding: true, offset: 0
+  });
+  assert.deepEqual(Core.nativeRewindState({ current: 1200, duration: null, playedPct: 100, jumpToLive: false }, false), {
+    rewinding: false, offset: 1200
+  });
 });

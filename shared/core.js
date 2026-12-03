@@ -388,6 +388,10 @@
       const threshold = info.jumpToLive ? 3 : (wasRewinding ? 5 : 15);
       return { rewinding: behind >= threshold, offset };
     }
+    if (typeof info.playedPct === "number" && Number.isFinite(info.playedPct)) {
+      const pctLimit = info.jumpToLive ? 99.5 : (wasRewinding ? 99 : 97.5);
+      return { rewinding: info.playedPct < pctLimit, offset };
+    }
     return { rewinding: Boolean(info.jumpToLive), offset };
   }
 

@@ -123,40 +123,68 @@
   function readNativeSeekbar() {
     if (currentVodId() || !currentChannel()) return null;
     const player = first(SELECTORS.player);
-    const seekbar = player?.querySelector("[data-a-target='player-seekbar']");
+    const controls = player?.querySelector("[data-a-target='player-controls'], .player-controls") || player;
+    const seekbar = controls?.querySelector("[data-a-target='player-seekbar']");
     if (!seekbar) return null;
 
-    const slider = seekbar.querySelector("[role='slider'], input[type='range']");
+    // La barra de Twitch es un <div class="seekbar-interaction-area"> con
+    // segmentos <span> (el morado rgb(169, 112, 255) marca el porcentaje reproducido)
+    // y las etiquetas de tiempo viven en su contenedor dentro de player-controls.
+    const scope = seekbar.parentElement?.parentElement || seekbar.parentElement || controls;
+    const slider = seekbar.matches("[role='slider'], input[type='range']")
+      ? seekbar
+      : seekbar.querySelector("[role='slider'], input[type='range']");
+
     let current = null;
     let duration = null;
-    if (slider) {
+    let playedPct = null;
+
+    const timeEl = controls.querySelector("[data-a-target='player-seekbar-current-time']");
+    if (timeEl) current = Core.parseClockTime(timeEl.textContent);
+    if (current === null && slider) {
       const rawNow = slider.getAttribute("aria-valuenow") ?? slider.value;
-      const rawMax = slider.getAttribute("aria-valuemax") ?? slider.max;
       if (rawNow !== null && rawNow !== "" && Number.isFinite(Number(rawNow))) current = Number(rawNow);
-      if (rawMax !== null && rawMax !== "" && Number.isFinite(Number(rawMax))) duration = Number(rawMax);
     }
     if (current === null) {
-      const timeEl = seekbar.querySelector("[data-a-target='player-seekbar-current-time']")
-        || seekbar.parentElement?.querySelector("[data-a-target='player-seekbar-current-time']");
-      current = Core.parseClockTime(timeEl?.textContent);
+      for (const el of scope.querySelectorAll("p, span")) {
+        const parsed = Core.parseClockTime(el.textContent);
+        if (parsed !== null) { current = parsed; break; }
+      }
     }
-    if (duration === null) {
-      const durEl = seekbar.querySelector("[data-a-target='player-seekbar-duration']")
-        || seekbar.parentElement?.querySelector("[data-a-target='player-seekbar-duration']");
-      duration = Core.parseClockTime(durEl?.textContent);
+
+    const segments = [...seekbar.querySelectorAll("[data-test-selector='seekbar-segment__segment'], .seekbar-segment")];
+    const playedSeg = segments.find((el) => /169,\s*112,\s*255|#a970ff/i.test(el.style.backgroundColor || ""))
+      || segments.find((el) => (el.style.insetInlineStart === "0%" || el.style.left === "0%") && /%$/.test(el.style.width || ""));
+    if (playedSeg && /%$/.test(playedSeg.style.width || "")) {
+      const pct = parseFloat(playedSeg.style.width);
+      if (Number.isFinite(pct) && pct >= 0 && pct <= 100) playedPct = pct;
+    }
+
+    const durEl = controls.querySelector("[data-a-target='player-seekbar-duration']");
+    if (durEl) {
+      const rawVal = durEl.getAttribute("data-a-value");
+      duration = rawVal && Number.isFinite(Number(rawVal)) ? Number(rawVal) : Core.parseClockTime(durEl.textContent);
+    }
+    if (duration === null && slider) {
+      const rawMax = slider.getAttribute("aria-valuemax") ?? slider.max;
+      if (rawMax !== null && rawMax !== "" && Number.isFinite(Number(rawMax))) duration = Number(rawMax);
     }
     if (duration === null && state.liveVodCreatedAt && state.liveVodChannel === currentChannel()) {
       const elapsed = (Date.now() - new Date(state.liveVodCreatedAt).getTime()) / 1000;
       if (Number.isFinite(elapsed) && elapsed > 0) duration = elapsed;
     }
+    if (duration === null && current !== null && current > 0 && playedPct !== null && playedPct > 0) {
+      duration = current / (playedPct / 100);
+    }
 
     // En el Stream Rewind oficial de Twitch, LIVE pasa a ser un botón pulsable
     // para volver al directo únicamente mientras estás rebobinando.
-    const scope = seekbar.parentElement || seekbar;
-    const jumpToLive = Boolean(scope.querySelector(
-      "button[data-a-target*='live'], button[aria-label*='live' i], button[aria-label*='directo' i], [role='button'][aria-label*='live' i], [role='button'][aria-label*='directo' i]"
-    ));
-    return { current, duration, jumpToLive };
+    const jumpToLive = [...scope.querySelectorAll("button, [role='button']")].some((btn) => {
+      if (btn.id === "tco-player-button") return false;
+      const label = `${btn.getAttribute("aria-label") || ""} ${btn.textContent || ""}`.trim();
+      return /live|directo/i.test(label);
+    });
+    return { current, duration, playedPct, jumpToLive };
   }
 
   globalThis.__tco = {
