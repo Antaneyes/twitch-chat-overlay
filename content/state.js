@@ -8,7 +8,7 @@
     player: ["[data-a-target='video-player']", ".video-player", ".persistent-player"],
     controls: ["[data-a-target='player-controls'] .player-controls__right-control-group", ".player-controls__right-control-group"],
     // Piezas de la barra inferior del reproductor que el overlay no debe tapar.
-    controlBar: [".player-controls__left-control-group", ".player-controls__right-control-group", "[data-a-target='player-seekbar']"],
+    controlBar: [".player-controls__left-control-group", ".player-controls__right-control-group", "[data-a-target='player-seekbar']", "#tr-seekbar-area"],
     // Menús y ventanas ante los que el overlay se aparta. Fuera de pantalla
     // completa Twitch los pinta en una capa aparte, fuera del reproductor.
     popups: ["[data-a-target='player-settings-menu']", "[role='menu']", "[role='dialog']", "[role='listbox']", ".tw-balloon"],
@@ -113,11 +113,13 @@
   const currentMode = () => Core.modeFor(document, theatreDetected());
   const currentChannel = () => Core.channelFromPath(location.pathname);
   const currentVodId = () => Core.videoIdFromPath(location.pathname);
+  const rewindVodId = () => (document.documentElement?.dataset.trRewinding === "true" ? (document.documentElement.dataset.trVodId || "") : "");
+  const activeVodId = () => currentVodId() || rewindVodId();
 
   globalThis.__tco = {
     Core, SELECTORS, CONSTANTS, state, syncWriter,
     first, trimCollection, sleep, isFirefox, isVisible,
     readLocalPrefs, persistLocalPrefs, readSelfLogin,
-    theatreDetected, currentMode, currentChannel, currentVodId
+    theatreDetected, currentMode, currentChannel, currentVodId, rewindVodId, activeVodId
   };
 })();

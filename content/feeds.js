@@ -3,7 +3,7 @@
 
   const T = globalThis.__tco;
   if (!T) return;
-  const { Core, CONSTANTS, state, first, trimCollection, currentChannel } = T;
+  const { Core, CONSTANTS, state, first, trimCollection, currentChannel, currentVodId, rewindVodId, activeVodId } = T;
 
   // ---------- Directo (IRC) ----------
 
@@ -45,7 +45,7 @@
   }
 
   function scheduleReconnect(channel) {
-    if (state.socket || !state.host?.isConnected || !state.prefs.enabled || currentChannel() !== channel) return;
+    if (state.socket || !state.host?.isConnected || !state.prefs.enabled || activeVodId() || currentChannel() !== channel) return;
     clearTimeout(state.reconnectTimer);
     state.reconnectTimer = setTimeout(() => connect(channel), state.reconnectDelay);
     state.reconnectDelay = Math.min(state.reconnectDelay * 2, 30000);
@@ -126,11 +126,12 @@
       if (!state.vodTimer && !state.vodPolling) pollVod(videoId);
       return;
     }
+    const preserveEmotes = Boolean(rewindVodId() && state.emotes.size && state.socketChannel && state.socketChannel === currentChannel());
     stopVod();
-    disconnect();
+    disconnect(!preserveEmotes);
     T.resetMessages();
     state.vodId = videoId;
-    T.resetThirdPartyEmotes();
+    if (!preserveEmotes) T.resetThirdPartyEmotes();
     pollVod(videoId);
   }
 
@@ -141,7 +142,7 @@
     state.vodPolling = true;
     const generation = state.vodGeneration;
     try {
-      const video = first(["video"]);
+      const video = rewindVodId() ? first(["video.tr-vod-video", "video"]) : first(["video"]);
       const offset = Math.max(0, Math.floor(video?.currentTime || 0));
       // Un salto en la línea de tiempo invalida lo descargado y lo mostrado.
       if (offset + 5 < state.vodPlaybackOffset || offset > state.vodPlaybackOffset + 30) {
@@ -310,7 +311,10 @@
 
   // Lee el chat replay nativo: sirve para reutilizar los emotes que ya pinta
   // la página y, solo si la API falla, como fuente de mensajes de respaldo.
+  // En modo rewind sobre un directo, el chat lateral es el del directo actual
+  // (no un replay), así que se omite para no mezclar mensajes del presente.
   function syncVodDomMessages(fallback) {
+    if (!currentVodId()) return;
     const lines = [...document.querySelectorAll(
       "[data-a-target='chat-line-message'], .chat-line__message, .seventv-user-message[msg-id]"
     )];

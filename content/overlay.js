@@ -9,7 +9,7 @@
     Core, SELECTORS, CONSTANTS, state, syncWriter,
     first, trimCollection, isVisible,
     readLocalPrefs, persistLocalPrefs,
-    currentMode, currentChannel, currentVodId
+    currentMode, currentChannel, currentVodId, activeVodId
   } = T;
 
   function storageSet(patch) {
@@ -159,7 +159,7 @@
       applyVisuals();
       return true;
     }
-    const vodId = currentVodId();
+    const vodId = activeVodId();
     if (vodId) T.startVod(vodId);
     else {
       if (state.vodId) { T.stopVod(); resetMessages(); }
@@ -591,6 +591,7 @@
     });
     state.observer.observe(document.body, { childList: true, subtree: true });
     document.addEventListener("fullscreenchange", reconcile, { signal });
+    document.addEventListener("twitch-rewind-state", reconcile, { signal });
     document.addEventListener("click", (event) => {
       if (event.target.closest(SELECTORS.theatreButton)) {
         setTimeout(reconcile, 100);
