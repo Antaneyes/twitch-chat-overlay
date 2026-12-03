@@ -129,8 +129,9 @@
 
     // La barra de Twitch es un <div class="seekbar-interaction-area"> con
     // segmentos <span> (el morado rgb(169, 112, 255) marca el porcentaje reproducido)
-    // y las etiquetas de tiempo viven en su contenedor dentro de player-controls.
-    const scope = seekbar.parentElement?.parentElement || seekbar.parentElement || controls;
+    // y la fila superior con el reloj y LIVE vive un nivel más arriba en player-controls.
+    const rowScope = seekbar.parentElement?.parentElement || seekbar.parentElement || controls;
+    const areaScope = rowScope.parentElement && controls.contains(rowScope.parentElement) ? rowScope.parentElement : controls;
     const slider = seekbar.matches("[role='slider'], input[type='range']")
       ? seekbar
       : seekbar.querySelector("[role='slider'], input[type='range']");
@@ -146,7 +147,7 @@
       if (rawNow !== null && rawNow !== "" && Number.isFinite(Number(rawNow))) current = Number(rawNow);
     }
     if (current === null) {
-      for (const el of scope.querySelectorAll("p, span")) {
+      for (const el of areaScope.querySelectorAll("p, span")) {
         const parsed = Core.parseClockTime(el.textContent);
         if (parsed !== null) { current = parsed; break; }
       }
@@ -176,10 +177,13 @@
     if (duration === null && current !== null && current > 0 && playedPct !== null && playedPct > 0) {
       duration = current / (playedPct / 100);
     }
+    if (current === null && duration !== null && playedPct !== null) {
+      current = duration * (playedPct / 100);
+    }
 
-    // En el Stream Rewind oficial de Twitch, LIVE pasa a ser un botón pulsable
-    // para volver al directo únicamente mientras estás rebobinando.
-    const jumpToLive = [...scope.querySelectorAll("button, [role='button']")].some((btn) => {
+    // En el Stream Rewind oficial de Twitch, LIVE / el punto rojo pasa a ser un
+    // botón pulsable ("Ir al directo" / "Skip to Live") mientras rebobinas.
+    const jumpToLive = [...areaScope.querySelectorAll("button, [role='button']")].some((btn) => {
       if (btn.id === "tco-player-button") return false;
       const label = `${btn.getAttribute("aria-label") || ""} ${btn.textContent || ""}`.trim();
       return /live|directo/i.test(label);

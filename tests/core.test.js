@@ -268,4 +268,8 @@ test("detecta estado del Stream Rewind oficial con histéresis", () => {
   assert.deepEqual(Core.nativeRewindState({ current: 1200, duration: null, playedPct: 100, jumpToLive: false }, false), {
     rewinding: false, offset: 1200
   });
+  // Caso real del Stream Rewind oficial: sin reloj visible aún, pero con barra al 77.56% y botón "Ir al directo"
+  assert.deepEqual(Core.nativeRewindState({ current: null, duration: 8000, playedPct: 77.5614, jumpToLive: true }, false), {
+    rewinding: true, offset: 6204
+  });
 });

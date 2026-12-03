@@ -378,21 +378,23 @@
   // Determina si el Stream Rewind oficial de Twitch está rebobinando (con
   // histéresis para no parpadear cerca del borde del directo).
   function nativeRewindState(info, wasRewinding = false) {
-    if (!info || typeof info.current !== "number" || !Number.isFinite(info.current) || info.current < 0) {
-      return { rewinding: false, offset: 0 };
-    }
-    const offset = Math.max(0, Math.floor(info.current));
+    if (!info) return { rewinding: false, offset: 0 };
     const hasDuration = typeof info.duration === "number" && Number.isFinite(info.duration) && info.duration > 0;
-    if (hasDuration) {
-      const behind = Math.max(0, info.duration - info.current);
+    const hasPct = typeof info.playedPct === "number" && Number.isFinite(info.playedPct) && info.playedPct >= 0 && info.playedPct <= 100;
+    let current = typeof info.current === "number" && Number.isFinite(info.current) && info.current >= 0 ? info.current : null;
+    if (current === null && hasDuration && hasPct) current = info.duration * (info.playedPct / 100);
+
+    const offset = current !== null ? Math.max(0, Math.floor(current)) : 0;
+    if (current !== null && hasDuration) {
+      const behind = Math.max(0, info.duration - current);
       const threshold = info.jumpToLive ? 3 : (wasRewinding ? 5 : 15);
       return { rewinding: behind >= threshold, offset };
     }
-    if (typeof info.playedPct === "number" && Number.isFinite(info.playedPct)) {
+    if (hasPct) {
       const pctLimit = info.jumpToLive ? 99.5 : (wasRewinding ? 99 : 97.5);
       return { rewinding: info.playedPct < pctLimit, offset };
     }
-    return { rewinding: Boolean(info.jumpToLive), offset };
+    return { rewinding: Boolean(info.jumpToLive && current !== null), offset };
   }
 
   return {
