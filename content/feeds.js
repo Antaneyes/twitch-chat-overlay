@@ -3,7 +3,10 @@
 
   const T = globalThis.__tco;
   if (!T) return;
-  const { Core, CONSTANTS, state, first, trimCollection, currentChannel, currentVodId, rewindVodId, activeVodId } = T;
+  const {
+    Core, CONSTANTS, state, first, trimCollection,
+    currentChannel, currentVodId, extensionRewindVodId, rewindVodId, activeVodId, readNativeSeekbar
+  } = T;
 
   // ---------- Directo (IRC) ----------
 
@@ -93,6 +96,118 @@
     }
   }
 
+  // ---------- Stream Rewind oficial de Twitch ----------
+
+  function resetLiveVodCache() {
+    state.liveVodChannel = "";
+    state.liveVodId = "";
+    state.liveVodCreatedAt = "";
+    state.liveVodFetching = false;
+    state.liveVodRetryAt = 0;
+    state.nativeRewinding = false;
+    state.nativeRewindAnchor = null;
+  }
+
+  async function ensureLiveVod(channel) {
+    if (!channel || state.liveVodFetching || Date.now() < state.liveVodRetryAt) return;
+    if (state.liveVodChannel === channel && state.liveVodId) return;
+    state.liveVodFetching = true;
+    try {
+      const response = await fetch("https://gql.twitch.tv/gql", {
+        method: "POST",
+        headers: CONSTANTS.GQL_HEADERS,
+        body: JSON.stringify({
+          query: "query($login:String!){user(login:$login){videos(first:5,sort:TIME,type:ARCHIVE){edges{node{id createdAt status}}}}}",
+          variables: { login: channel }
+        })
+      });
+      if (!response.ok || currentChannel() !== channel) {
+        state.liveVodRetryAt = Date.now() + CONSTANTS.VOD_RETRY_DELAY;
+        return;
+      }
+      const data = await response.json();
+      if (currentChannel() !== channel) return;
+      const edges = data?.data?.user?.videos?.edges || [];
+      const recording = edges.find((edge) => edge?.node?.status === "RECORDING")?.node;
+      if (!recording?.id) {
+        state.liveVodRetryAt = Date.now() + CONSTANTS.VOD_RETRY_DELAY;
+        return;
+      }
+      state.liveVodChannel = channel;
+      state.liveVodId = recording.id;
+      state.liveVodCreatedAt = recording.createdAt || "";
+      state.liveVodRetryAt = 0;
+      if (state.nativeRewinding) T.reconcile();
+    } catch (_) {
+      state.liveVodRetryAt = Date.now() + CONSTANTS.VOD_RETRY_DELAY;
+    } finally {
+      state.liveVodFetching = false;
+    }
+  }
+
+  function syncNativeRewind() {
+    const channel = currentChannel();
+    if (!channel || currentVodId() || extensionRewindVodId()) {
+      if (state.nativeRewinding || state.liveVodChannel) resetLiveVodCache();
+      return false;
+    }
+    if (state.liveVodChannel && state.liveVodChannel !== channel) resetLiveVodCache();
+    const info = readNativeSeekbar();
+    if (!info) {
+      if (state.nativeRewinding) {
+        state.nativeRewinding = false;
+        state.nativeRewindAnchor = null;
+        return true;
+      }
+      return false;
+    }
+    const next = Core.nativeRewindState(info, state.nativeRewinding);
+    const changed = next.rewinding !== state.nativeRewinding;
+    state.nativeRewinding = next.rewinding;
+    if (next.rewinding) {
+      const video = first(["video:not(.tr-vod-video)", "video"]);
+      if (!state.nativeRewindAnchor || state.nativeRewindAnchor.seekbarOffset !== next.offset) {
+        state.nativeRewindAnchor = { seekbarOffset: next.offset, videoTime: video?.currentTime || 0 };
+      }
+      ensureLiveVod(channel);
+    } else {
+      state.nativeRewindAnchor = null;
+    }
+    return changed;
+  }
+
+  function currentPlaybackOffset() {
+    if (currentVodId()) return Math.max(0, Math.floor(first(["video"])?.currentTime || 0));
+    if (extensionRewindVodId()) return Math.max(0, Math.floor(first(["video.tr-vod-video", "video"])?.currentTime || 0));
+    // Stream Rewind oficial de Twitch: lee la seekbar y extrapola con
+    // video.currentTime por si Twitch congela aria-valuenow al ocultar controles.
+    const video = first(["video:not(.tr-vod-video)", "video"]);
+    const info = readNativeSeekbar();
+    if (info && info.current !== null) {
+      const next = Core.nativeRewindState(info, state.nativeRewinding);
+      if (!next.rewinding) {
+        state.nativeRewinding = false;
+        state.nativeRewindAnchor = null;
+        T.reconcile();
+        return next.offset;
+      }
+      const videoTime = video?.currentTime || 0;
+      const anchor = state.nativeRewindAnchor;
+      if (!anchor || anchor.seekbarOffset !== next.offset) {
+        state.nativeRewindAnchor = { seekbarOffset: next.offset, videoTime };
+        return next.offset;
+      }
+      const delta = !video?.paused ? Math.max(0, videoTime - anchor.videoTime) : 0;
+      return Math.max(0, Math.floor(anchor.seekbarOffset + delta));
+    }
+    if (state.nativeRewindAnchor) {
+      const videoTime = video?.currentTime || 0;
+      const delta = !video?.paused ? Math.max(0, videoTime - state.nativeRewindAnchor.videoTime) : 0;
+      return Math.max(0, Math.floor(state.nativeRewindAnchor.seekbarOffset + delta));
+    }
+    return state.vodPlaybackOffset;
+  }
+
   // ---------- VOD (chat replay) ----------
 
   function stopVod() {
@@ -142,8 +257,9 @@
     state.vodPolling = true;
     const generation = state.vodGeneration;
     try {
-      const video = rewindVodId() ? first(["video.tr-vod-video", "video"]) : first(["video"]);
-      const offset = Math.max(0, Math.floor(video?.currentTime || 0));
+      const offset = currentPlaybackOffset();
+      // Si el Stream Rewind oficial volvió al directo, salir del modo VOD.
+      if (!activeVodId()) return;
       // Un salto en la línea de tiempo invalida lo descargado y lo mostrado.
       if (offset + 5 < state.vodPlaybackOffset || offset > state.vodPlaybackOffset + 30) {
         resetVodFeed();
@@ -340,5 +456,5 @@
     }
   }
 
-  Object.assign(T, { connect, disconnect, stopVod, startVod });
+  Object.assign(T, { connect, disconnect, stopVod, startVod, syncNativeRewind, resetLiveVodCache });
 })();

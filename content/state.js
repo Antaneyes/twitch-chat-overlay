@@ -90,6 +90,8 @@
     vodId: "", vodTimer: 0, vodPolling: false, vodRequestController: null, vodGeneration: 0,
     vodCursor: "", vodCursorBlocked: false, vodHasNext: false, vodFetchedUntil: -1, vodLastFetchAt: 0, vodRetryAt: 0,
     vodQueue: [], vodKnown: new Set(), vodPlaybackOffset: 0, vodDomMessages: new Map(), vodOwnerLookup: false,
+    nativeRewinding: false, nativeRewindAnchor: null,
+    liveVodChannel: "", liveVodId: "", liveVodCreatedAt: "", liveVodFetching: false, liveVodRetryAt: 0,
     observer: null, playerObserver: null, listObserver: null, watchedPlayer: null, abortController: new AbortController(), storageListener: null,
     reconcileTimer: 0, positionFrame: 0, popupWatchUntil: 0, dragging: null, seen: new Set(), composer: null, composerOpen: false,
     emotes: new Map(), emotesLoadedFor: "", emotesGeneration: 0, roomState: {}, badges: new Map(),
@@ -113,13 +115,55 @@
   const currentMode = () => Core.modeFor(document, theatreDetected());
   const currentChannel = () => Core.channelFromPath(location.pathname);
   const currentVodId = () => Core.videoIdFromPath(location.pathname);
-  const rewindVodId = () => (document.documentElement?.dataset.trRewinding === "true" ? (document.documentElement.dataset.trVodId || "") : "");
+  const extensionRewindVodId = () => (document.documentElement?.dataset.trRewinding === "true" ? (document.documentElement.dataset.trVodId || "") : "");
+  const nativeRewindVodId = () => (state.nativeRewinding && state.liveVodChannel === currentChannel() ? state.liveVodId : "");
+  const rewindVodId = () => extensionRewindVodId() || nativeRewindVodId();
   const activeVodId = () => currentVodId() || rewindVodId();
+
+  function readNativeSeekbar() {
+    if (currentVodId() || !currentChannel()) return null;
+    const player = first(SELECTORS.player);
+    const seekbar = player?.querySelector("[data-a-target='player-seekbar']");
+    if (!seekbar) return null;
+
+    const slider = seekbar.querySelector("[role='slider'], input[type='range']");
+    let current = null;
+    let duration = null;
+    if (slider) {
+      const rawNow = slider.getAttribute("aria-valuenow") ?? slider.value;
+      const rawMax = slider.getAttribute("aria-valuemax") ?? slider.max;
+      if (rawNow !== null && rawNow !== "" && Number.isFinite(Number(rawNow))) current = Number(rawNow);
+      if (rawMax !== null && rawMax !== "" && Number.isFinite(Number(rawMax))) duration = Number(rawMax);
+    }
+    if (current === null) {
+      const timeEl = seekbar.querySelector("[data-a-target='player-seekbar-current-time']")
+        || seekbar.parentElement?.querySelector("[data-a-target='player-seekbar-current-time']");
+      current = Core.parseClockTime(timeEl?.textContent);
+    }
+    if (duration === null) {
+      const durEl = seekbar.querySelector("[data-a-target='player-seekbar-duration']")
+        || seekbar.parentElement?.querySelector("[data-a-target='player-seekbar-duration']");
+      duration = Core.parseClockTime(durEl?.textContent);
+    }
+    if (duration === null && state.liveVodCreatedAt && state.liveVodChannel === currentChannel()) {
+      const elapsed = (Date.now() - new Date(state.liveVodCreatedAt).getTime()) / 1000;
+      if (Number.isFinite(elapsed) && elapsed > 0) duration = elapsed;
+    }
+
+    // En el Stream Rewind oficial de Twitch, LIVE pasa a ser un botón pulsable
+    // para volver al directo únicamente mientras estás rebobinando.
+    const scope = seekbar.parentElement || seekbar;
+    const jumpToLive = Boolean(scope.querySelector(
+      "button[data-a-target*='live'], button[aria-label*='live' i], button[aria-label*='directo' i], [role='button'][aria-label*='live' i], [role='button'][aria-label*='directo' i]"
+    ));
+    return { current, duration, jumpToLive };
+  }
 
   globalThis.__tco = {
     Core, SELECTORS, CONSTANTS, state, syncWriter,
     first, trimCollection, sleep, isFirefox, isVisible,
     readLocalPrefs, persistLocalPrefs, readSelfLogin,
-    theatreDetected, currentMode, currentChannel, currentVodId, rewindVodId, activeVodId
+    theatreDetected, currentMode, currentChannel, currentVodId,
+    extensionRewindVodId, rewindVodId, activeVodId, readNativeSeekbar
   };
 })();

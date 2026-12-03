@@ -234,3 +234,32 @@ test("detecta proveedor y URL grande de emotes del DOM", () => {
     provider: "Twitch", scope: "Emote de Twitch", large: "https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/3.0"
   });
 });
+
+test("convierte marcas de tiempo de seekbar a segundos", () => {
+  assert.equal(Core.parseClockTime("00:00:00"), 0);
+  assert.equal(Core.parseClockTime("11:59"), 719);
+  assert.equal(Core.parseClockTime("01:59:11"), 7151);
+  assert.equal(Core.parseClockTime("LIVE"), null);
+  assert.equal(Core.parseClockTime(""), null);
+});
+
+test("detecta estado del Stream Rewind oficial con histéresis", () => {
+  assert.deepEqual(Core.nativeRewindState({ current: 3595, duration: 3600, jumpToLive: false }, false), {
+    rewinding: false, offset: 3595
+  });
+  assert.deepEqual(Core.nativeRewindState({ current: 3580, duration: 3600, jumpToLive: false }, false), {
+    rewinding: true, offset: 3580
+  });
+  assert.deepEqual(Core.nativeRewindState({ current: 3592, duration: 3600, jumpToLive: false }, true), {
+    rewinding: true, offset: 3592
+  });
+  assert.deepEqual(Core.nativeRewindState({ current: 3597, duration: 3600, jumpToLive: false }, true), {
+    rewinding: false, offset: 3597
+  });
+  assert.deepEqual(Core.nativeRewindState({ current: 3590, duration: 3600, jumpToLive: true }, false), {
+    rewinding: true, offset: 3590
+  });
+  assert.deepEqual(Core.nativeRewindState({ current: 1200, duration: null, jumpToLive: true }, false), {
+    rewinding: true, offset: 1200
+  });
+});

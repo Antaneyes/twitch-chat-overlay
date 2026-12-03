@@ -365,10 +365,36 @@
     return { provider, scope: provider === "Twitch" ? "Emote de Twitch" : "", large: value.replace(/\/[123]x\.(webp|avif|png|gif)$/, "/4x.$1").replace(/\/[12]\.0$/, "/3.0") };
   }
 
+  // Convierte etiquetas tipo "01:23:45" o "12:34" a segundos (o null si no aplica).
+  function parseClockTime(text) {
+    const match = String(text || "").trim().match(/^(\d{1,3}):(\d{2})(?::(\d{2}))?$/);
+    if (!match) return null;
+    if (match[3] !== undefined) {
+      return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
+    }
+    return Number(match[1]) * 60 + Number(match[2]);
+  }
+
+  // Determina si el Stream Rewind oficial de Twitch está rebobinando (con
+  // histéresis para no parpadear cerca del borde del directo).
+  function nativeRewindState(info, wasRewinding = false) {
+    if (!info || typeof info.current !== "number" || !Number.isFinite(info.current) || info.current < 0) {
+      return { rewinding: false, offset: 0 };
+    }
+    const offset = Math.max(0, Math.floor(info.current));
+    const hasDuration = typeof info.duration === "number" && Number.isFinite(info.duration) && info.duration > 0;
+    if (hasDuration) {
+      const behind = Math.max(0, info.duration - info.current);
+      const threshold = info.jumpToLive ? 3 : (wasRewinding ? 5 : 15);
+      return { rewinding: behind >= threshold, offset };
+    }
+    return { rewinding: Boolean(info.jumpToLive), offset };
+  }
+
   return {
     DEFAULTS, clamp, sanitizeRect, sanitizePrefs, modeFor, videoIdFromPath, channelFromPath, rectKey, pixelDeltaToPercent,
     KNOWN_BOTS, parseUserList, stripReplyMention, parseBadges, isMention, shouldHideMessage, wordBeforeCursor, findCompletions,
     parseTags, parseIrcMessage, parseModeration, formatDuration, moderationLabel, describeRoomState, twitchEmoteRanges, splitTwitchEmotes,
-    normalizeVodComment, createPatchWriter, safeHttpsUrl, EMOTE_PRIORITY, parseEmoteSet, domEmoteInfo
+    normalizeVodComment, createPatchWriter, safeHttpsUrl, EMOTE_PRIORITY, parseEmoteSet, domEmoteInfo, parseClockTime, nativeRewindState
   };
 });

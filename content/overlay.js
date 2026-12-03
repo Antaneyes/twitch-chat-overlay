@@ -510,6 +510,7 @@
     state.reconcileTimer = setTimeout(() => {
       state.reconcileTimer = 0;
       state.mode = currentMode();
+      T.syncNativeRewind();
       const available = Boolean(currentChannel() || currentVodId());
       const button = createButton();
       if (button) button.hidden = !available;
@@ -597,6 +598,19 @@
         setTimeout(reconcile, 100);
         setTimeout(reconcile, 400);
         setTimeout(reconcile, 1000);
+      }
+      if (event.target.closest("[data-a-target='player-seekbar'], [data-a-target='player-controls']")) {
+        setTimeout(() => { if (T.syncNativeRewind()) reconcile(); }, 250);
+      }
+    }, { capture: true, signal });
+    document.addEventListener("pointerup", (event) => {
+      if (event.target.closest?.("[data-a-target='player-seekbar']")) {
+        setTimeout(() => { if (T.syncNativeRewind()) reconcile(); }, 250);
+      }
+    }, { capture: true, signal });
+    document.addEventListener("keydown", (event) => {
+      if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && !event.target?.closest?.("input, textarea, [contenteditable='true']")) {
+        setTimeout(() => { if (T.syncNativeRewind()) reconcile(); }, 250);
       }
     }, { capture: true, signal });
     document.addEventListener("keydown", T.handleComposerShortcut, { capture: true, signal });
