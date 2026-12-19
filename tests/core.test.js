@@ -273,3 +273,45 @@ test("detecta estado del Stream Rewind oficial con histéresis", () => {
     rewinding: true, offset: 6204
   });
 });
+
+const sevenTvEmote = (name, id, original = name) => ({
+  id, name, data: { name: original, owner: { display_name: "Autor" }, host: { url: `//cdn.7tv.app/emote/${id}`, files: [{ name: "1x.webp" }, { name: "2x.webp" }, { name: "4x.webp" }, { name: "2x.avif" }] } }
+});
+
+test("aplica altas, bajas y cambios de nombre de 7TV en directo", () => {
+  const emotes = new Map(Core.parseEmoteSet("7TV", { emote_set: { emotes: [sevenTvEmote("Viejo", "A"), sevenTvEmote("Otro", "B")] } }, true));
+  assert.equal(Core.applySevenTvUpdate(emotes, { pushed: [{ key: "emotes", index: 2, type: "object", old_value: null, value: sevenTvEmote("Nuevo", "C") }] }), true);
+  assert.deepEqual(emotes.get("Nuevo"), {
+    src: "https://cdn.7tv.app/emote/C/2x.webp", large: "https://cdn.7tv.app/emote/C/4x.webp", owner: "Autor", original: ""
+  });
+  Core.applySevenTvUpdate(emotes, { updated: [{ key: "emotes", old_value: sevenTvEmote("Otro", "B"), value: sevenTvEmote("Alias", "B", "Otro") }] });
+  assert.equal(emotes.has("Otro"), false);
+  assert.equal(emotes.get("Alias").original, "Otro");
+  // Sustitución en un mismo evento: el nombre queda para el emote nuevo.
+  Core.applySevenTvUpdate(emotes, {
+    pushed: [{ key: "emotes", value: sevenTvEmote("Viejo", "D") }], pulled: [{ key: "emotes", old_value: sevenTvEmote("Viejo", "A") }]
+  });
+  assert.equal(emotes.get("Viejo").src, "https://cdn.7tv.app/emote/D/2x.webp");
+  assert.equal(Core.applySevenTvUpdate(emotes, { updated: [{ key: "name", old_value: "a", value: "b" }] }), false);
+  assert.equal(Core.applySevenTvUpdate(emotes, undefined), false);
+  assert.deepEqual([...emotes.keys()].sort(), ["Alias", "Nuevo", "Viejo"]);
+});
+
+test("detecta el cambio de set activo de 7TV", () => {
+  assert.equal(Core.changesSevenTvSet({ updated: [{ key: "connections", index: 0, nested: true, value: [{ key: "emote_set", value: { id: "X" } }] }] }), true);
+  assert.equal(Core.changesSevenTvSet({ updated: [{ key: "style", value: [{ key: "paint_id", value: "X" }] }] }), false);
+  assert.equal(Core.changesSevenTvSet(undefined), false);
+});
+
+test("aplica los eventos de emotes de BTTV en directo", () => {
+  const emotes = new Map();
+  assert.equal(Core.applyBttvEvent(emotes, "emote_create", { emote: { id: "1", code: "Hola", user: { displayName: "Ana" } } }), true);
+  assert.equal(emotes.get("Hola").src, "https://cdn.betterttv.net/emote/1/2x.webp");
+  Core.applyBttvEvent(emotes, "emote_update", { emote: { id: "1", code: "Adios" } });
+  assert.deepEqual([...emotes.keys()], ["Adios"]);
+  assert.equal(emotes.get("Adios").owner, "Ana");
+  assert.equal(Core.applyBttvEvent(emotes, "lookup_user", { emote: { id: "1" } }), false);
+  assert.equal(Core.applyBttvEvent(emotes, "emote_delete", { emoteId: "9" }), false);
+  assert.equal(Core.applyBttvEvent(emotes, "emote_delete", { emoteId: "1" }), true);
+  assert.equal(emotes.size, 0);
+});

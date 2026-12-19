@@ -44,7 +44,10 @@
     const socket = state.socket;
     state.socket = null;
     if (socket && socket.readyState <= 1) socket.close();
-    if (clearChannel) state.socketChannel = "";
+    if (clearChannel) {
+      state.socketChannel = "";
+      T.stopLiveEmotes();
+    }
   }
 
   function scheduleReconnect(channel) {

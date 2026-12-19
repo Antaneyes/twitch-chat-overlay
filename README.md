@@ -28,7 +28,7 @@ Esta versión requiere Firefox 142 o posterior para incluir la declaración de p
 4. Selecciona la carpeta `dist/chrome` (o la raíz del proyecto durante el desarrollo).
 5. Abre un directo o un VOD de Twitch. El overlay aparece solo; el botón de chat de los controles del reproductor lo muestra u oculta.
 
-Los emotes de Twitch, 7TV, BTTV y FFZ se cargan directamente. No hace falta abrir el panel lateral ni instalar las extensiones de 7TV, BTTV o FFZ.
+Los emotes de Twitch, 7TV, BTTV y FFZ se cargan directamente. No hace falta abrir el panel lateral ni instalar las extensiones de 7TV, BTTV o FFZ. Si durante el directo se añade, renombra o quita un emote del canal, los de 7TV y BTTV se actualizan al momento y los de FFZ en unos cinco minutos.
 
 ## Uso
 

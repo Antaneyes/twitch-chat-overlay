@@ -42,6 +42,7 @@
     VOD_RETRY_DELAY: 10000,
     // Tiempo tras la última rueda/arrastre en que un scroll se atribuye al usuario.
     USER_SCROLL_WINDOW: 1000,
+    FFZ_REFRESH_DELAY: 300000,
     LOCAL_PREFS_KEY: "tco-overlay-preferences-v1",
     GQL_HEADERS: { "Client-ID": "kimne78kx3ncx6brgo4mv6wki5h1ko", "Content-Type": "application/json" },
     // Twitch puede exigir Client-Integrity para paginar el chat con el Client-ID
@@ -94,7 +95,8 @@
     liveVodChannel: "", liveVodId: "", liveVodCreatedAt: "", liveVodFetching: false, liveVodRetryAt: 0,
     observer: null, playerObserver: null, listObserver: null, watchedPlayer: null, abortController: new AbortController(), storageListener: null,
     reconcileTimer: 0, positionFrame: 0, popupWatchUntil: 0, dragging: null, seen: new Set(), composer: null, composerOpen: false,
-    emotes: new Map(), emotesLoadedFor: "", emotesGeneration: 0, roomState: {}, badges: new Map(),
+    // `emotes` es la mezcla por prioridad de `emoteLayers` (un mapa por proveedor y ámbito).
+    emotes: new Map(), emoteLayers: new Map(), liveEmotes: null, emotesLoadedFor: "", emotesGeneration: 0, roomState: {}, badges: new Map(),
     // Tu usuario (cookie «login» de Twitch, solo el nombre) para resaltar menciones.
     selfLogin: readSelfLogin(),
     // Para autocompletar con Tab: emotes de Twitch vistos en el chat y nombres de quien escribe.

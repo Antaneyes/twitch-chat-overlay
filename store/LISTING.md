@@ -87,4 +87,4 @@ Mostrar el chat de Twitch superpuesto sobre el reproductor de vídeo de twitch.t
 
 - Política de privacidad: pegar el contenido de `PRIVACY.md` en el campo de política de privacidad del complemento.
 - Licencia: MIT.
-- Notas para los revisores: «No hay código minificado ni generado; el ZIP contiene el código fuente tal cual. Las peticiones de red van a gql.twitch.tv, irc-ws.chat.twitch.tv, 7tv.io, api.betterttv.net y api.frankerfacez.com, solo para mostrar el chat, los emotes y las insignias.»
+- Notas para los revisores: «No hay código minificado ni generado; el ZIP contiene el código fuente tal cual. Las peticiones de red van a gql.twitch.tv, irc-ws.chat.twitch.tv, 7tv.io, events.7tv.io, api.betterttv.net, sockets.betterttv.net y api.frankerfacez.com, solo para mostrar el chat, los emotes y las insignias.»

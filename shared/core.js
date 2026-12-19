@@ -325,28 +325,70 @@
   const EMOTE_PRIORITY = Object.freeze({ FFZ: 1, BTTV: 2, "7TV": 3 });
   const httpsUrl = (url) => String(url || "").replace(/^\/\//, "https://");
 
+  function sevenTvEmote(emote) {
+    const host = emote?.data?.host;
+    const webp = (host?.files || []).filter((item) => item.name.endsWith(".webp"));
+    const file = webp.find((item) => item.name === "2x.webp") || webp[0];
+    if (!emote?.name || !host?.url || !file) return null;
+    const large = webp.find((item) => item.name === "4x.webp") || webp.at(-1);
+    return [emote.name, {
+      src: httpsUrl(`${host.url}/${file.name}`), large: httpsUrl(`${host.url}/${large.name}`),
+      owner: emote.data.owner?.display_name || emote.data.owner?.username || "",
+      original: emote.data.name && emote.data.name !== emote.name ? emote.data.name : ""
+    }];
+  }
+
+  function bttvEmote(emote) {
+    if (!emote?.code || !emote.id) return null;
+    return [emote.code, {
+      src: `https://cdn.betterttv.net/emote/${emote.id}/2x.webp`, large: `https://cdn.betterttv.net/emote/${emote.id}/3x.webp`,
+      owner: emote.user?.displayName || ""
+    }];
+  }
+
+  // Aplica un evento «emote_set.update» de 7TV a los emotes del canal.
+  // Devuelve si ha cambiado algo.
+  function applySevenTvUpdate(emotes, body) {
+    const changes = ["pulled", "removed", "updated", "pushed", "added"]
+      .flatMap((type) => body?.[type] || []).filter((change) => change?.key === "emotes");
+    // Primero las bajas: un emote puede ocupar el nombre que otro deja libre.
+    for (const { old_value: old } of changes) if (old?.name) emotes.delete(old.name);
+    for (const { value } of changes) {
+      const entry = sevenTvEmote(value);
+      if (entry) emotes.set(...entry);
+    }
+    return changes.length > 0;
+  }
+
+  // ¿Este «user.update» de 7TV cambia el set de emotes activo de alguna conexión?
+  function changesSevenTvSet(body) {
+    return (body?.updated || []).some((change) => change?.key === "connections"
+      && [change.value].flat().some((item) => /^emote_set(_id)?$/.test(item?.key || "")));
+  }
+
+  // Aplica un evento del socket de BTTV. Devuelve si ha cambiado algo.
+  function applyBttvEvent(emotes, name, data) {
+    const id = name === "emote_delete" ? data?.emoteId : data?.emote?.id;
+    if (!id || !/^emote_(create|update|delete)$/.test(name)) return false;
+    const old = [...emotes].find(([, info]) => info.src.includes(`/emote/${id}/`));
+    if (name === "emote_create" || name === "emote_update") {
+      // Las actualizaciones pueden traer solo los campos que cambian.
+      const entry = bttvEmote({ code: old?.[0], ...data.emote });
+      if (!entry) return false;
+      if (!entry[1].owner) entry[1].owner = old?.[1].owner || "";
+      if (old) emotes.delete(old[0]);
+      emotes.set(...entry);
+      return true;
+    }
+    return old ? emotes.delete(old[0]) : false;
+  }
+
   function parseEmoteSet(provider, data, channel = false) {
     if (!data) return [];
-    if (provider === "7TV") {
-      return ((channel ? data.emote_set?.emotes : data.emotes) || []).map((emote) => {
-        const host = emote.data?.host;
-        const webp = (host?.files || []).filter((item) => item.name.endsWith(".webp"));
-        const file = webp.find((item) => item.name === "2x.webp") || webp[0];
-        if (!host?.url || !file) return null;
-        const large = webp.find((item) => item.name === "4x.webp") || webp.at(-1);
-        return [emote.name, {
-          src: httpsUrl(`${host.url}/${file.name}`), large: httpsUrl(`${host.url}/${large.name}`),
-          owner: emote.data?.owner?.display_name || emote.data?.owner?.username || "",
-          original: emote.data?.name && emote.data.name !== emote.name ? emote.data.name : ""
-        }];
-      }).filter(Boolean);
-    }
+    if (provider === "7TV") return ((channel ? data.emote_set?.emotes : data.emotes) || []).map(sevenTvEmote).filter(Boolean);
     if (provider === "BTTV") {
       const list = channel ? [...(data.channelEmotes || []), ...(data.sharedEmotes || [])] : (Array.isArray(data) ? data : []);
-      return list.filter((emote) => emote?.code && emote?.id).map((emote) => [emote.code, {
-        src: `https://cdn.betterttv.net/emote/${emote.id}/2x.webp`, large: `https://cdn.betterttv.net/emote/${emote.id}/3x.webp`,
-        owner: emote.user?.displayName || ""
-      }]);
+      return list.map(bttvEmote).filter(Boolean);
     }
     if (provider === "FFZ") {
       const setIds = channel ? Object.keys(data.sets || {}) : (data.default_sets || []).map(String);
@@ -401,6 +443,6 @@
     DEFAULTS, clamp, sanitizeRect, sanitizePrefs, modeFor, videoIdFromPath, channelFromPath, rectKey, pixelDeltaToPercent,
     KNOWN_BOTS, parseUserList, stripReplyMention, parseBadges, isMention, shouldHideMessage, wordBeforeCursor, findCompletions,
     parseTags, parseIrcMessage, parseModeration, formatDuration, moderationLabel, describeRoomState, twitchEmoteRanges, splitTwitchEmotes,
-    normalizeVodComment, createPatchWriter, safeHttpsUrl, EMOTE_PRIORITY, parseEmoteSet, domEmoteInfo, parseClockTime, nativeRewindState
+    normalizeVodComment, createPatchWriter, safeHttpsUrl, EMOTE_PRIORITY, parseEmoteSet, applySevenTvUpdate, changesSevenTvSet, applyBttvEvent, domEmoteInfo, parseClockTime, nativeRewindState
   };
 });

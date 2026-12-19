@@ -3,7 +3,7 @@
 
   const T = globalThis.__tco;
   if (!T) return;
-  const { Core, CONSTANTS, state, trimCollection } = T;
+  const { Core, CONSTANTS, state, trimCollection, currentVodId } = T;
 
   // ---------- Emotes de 7TV, BTTV y FFZ ----------
 
@@ -23,8 +23,10 @@
   };
 
   function resetThirdPartyEmotes() {
+    stopLiveEmotes();
     state.emotesGeneration += 1;
     state.emotes.clear();
+    state.emoteLayers.clear();
     state.emotesLoadedFor = "";
     state.badges.clear();
     for (const [provider, url] of Object.entries(EMOTE_SOURCES.global)) loadEmoteSet(provider, url, false);
@@ -34,7 +36,9 @@
   function loadChannelEmotes(roomId) {
     if (state.emotesLoadedFor === roomId) return;
     state.emotesLoadedFor = roomId;
-    for (const [provider, url] of Object.entries(EMOTE_SOURCES.channel)) loadEmoteSet(provider, url(roomId), true);
+    // En un VOD suelto los emotes no cambian mientras se ve: basta con la carga inicial.
+    if (currentVodId()) for (const provider of Object.keys(EMOTE_SOURCES.channel)) loadChannelSet(provider, roomId);
+    else startLiveEmotes(roomId);
     loadBadges(roomId);
   }
 
@@ -49,21 +53,210 @@
     });
   }
 
+  const loadChannelSet = (provider, roomId) => loadEmoteSet(provider, EMOTE_SOURCES.channel[provider](roomId), true);
+
+  const layerKey = (provider, channel) => `${provider}/${channel ? "channel" : "global"}`;
+
+  function channelLayer(provider) {
+    const key = layerKey(provider, true);
+    if (!state.emoteLayers.has(key)) state.emoteLayers.set(key, { provider, channel: true, emotes: new Map() });
+    return state.emoteLayers.get(key).emotes;
+  }
+
+  // Mezcla las capas de menor a mayor prioridad: si se quita un emote, vuelve a
+  // verse el que tapaba con el mismo nombre.
+  function mergeEmotes() {
+    const priority = ({ provider, channel }) => Core.EMOTE_PRIORITY[provider] + (channel ? 10 : 0);
+    state.emotes.clear();
+    for (const layer of [...state.emoteLayers.values()].sort((a, b) => priority(a) - priority(b))) {
+      for (const [name, info] of layer.emotes) {
+        state.emotes.set(name, { ...info, provider: layer.provider, scope: scopeLabel(layer.channel) });
+      }
+    }
+  }
+
+  // Pinta los emotes recién añadidos en los mensajes que los tenían como texto.
+  // Los ya pintados no se tocan, aunque después se hayan quitado del canal.
+  function renderNewEmotes() {
+    mergeEmotes();
+    for (const body of state.list?.querySelectorAll(".tco-body") || []) {
+      for (const node of [...body.childNodes]) {
+        const emote = node.nodeType === Node.TEXT_NODE && state.emotes.get(node.data);
+        if (emote) node.replaceWith(makeEmote(emote.src, node.data, emote));
+      }
+    }
+  }
+
+  // Devuelve la respuesta del proveedor, o null si falló o ya no corresponde.
   async function loadEmoteSet(provider, url, channel) {
     const generation = state.emotesGeneration;
     try {
       const response = await fetch(url);
-      if (!response.ok) return;
+      if (!response.ok) return null;
       const data = await response.json();
       // Ignora respuestas que llegan después de cambiar de canal o de VOD.
-      if (generation !== state.emotesGeneration) return;
-      const priority = Core.EMOTE_PRIORITY[provider] + (channel ? 10 : 0);
-      for (const [name, info] of Core.parseEmoteSet(provider, data, channel)) {
-        if ((state.emotes.get(name)?.priority || 0) > priority) continue;
-        state.emotes.set(name, { ...info, provider, scope: scopeLabel(channel), priority });
+      if (generation !== state.emotesGeneration) return null;
+      const key = layerKey(provider, channel);
+      const reload = state.emoteLayers.has(key);
+      state.emoteLayers.set(key, { provider, channel, emotes: new Map(Core.parseEmoteSet(provider, data, channel)) });
+      if (reload) renderNewEmotes();
+      else {
+        mergeEmotes();
+        rerenderMessages();
       }
-      rerenderMessages();
-    } catch (_) { /* Si un proveedor no responde, el resto de emotes y el texto siguen funcionando. */ }
+      return data;
+    } catch (_) { return null; /* Si un proveedor no responde, el resto de emotes y el texto siguen funcionando. */ }
+  }
+
+  // ---------- Cambios de emotes durante el directo ----------
+
+  // 7TV y BTTV avisan por WebSocket. FFZ se vuelve a consultar cada pocos
+  // minutos: su respuesta es pequeña.
+  function startLiveEmotes(roomId) {
+    stopLiveEmotes();
+    const live = { sockets: new Set(), timers: new Set() };
+    state.liveEmotes = live;
+    startSevenTv(live, roomId);
+    startBttv(live, roomId);
+    loadChannelSet("FFZ", roomId);
+    live.ffzTimer = setInterval(() => loadChannelSet("FFZ", roomId), CONSTANTS.FFZ_REFRESH_DELAY);
+  }
+
+  function stopLiveEmotes() {
+    const live = state.liveEmotes;
+    if (!live) return;
+    state.liveEmotes = null;
+    clearInterval(live.ffzTimer);
+    for (const timer of live.timers) clearTimeout(timer);
+    for (const socket of live.sockets) socket.close();
+  }
+
+  function liveTimeout(live, callback, delay) {
+    const timer = setTimeout(() => {
+      live.timers.delete(timer);
+      callback();
+    }, delay);
+    live.timers.add(timer);
+    return timer;
+  }
+
+  function cancelLiveTimeout(live, timer) {
+    clearTimeout(timer);
+    live.timers.delete(timer);
+  }
+
+  // Mantiene un WebSocket JSON abierto mientras `live` siga vigente.
+  function openLiveSocket(live, url, { onOpen, onMessage }) {
+    let attempts = 0;
+    let connections = 0;
+    const open = () => {
+      if (state.liveEmotes !== live) return;
+      let socket;
+      let silenceTimer = 0;
+      let silenceLimit = 0;
+      let closed = false;
+      let openedAt = 0;
+      const onClose = () => {
+        if (closed) return;
+        closed = true;
+        cancelLiveTimeout(live, silenceTimer);
+        live.sockets.delete(socket);
+        if (state.liveEmotes !== live) return;
+        if (openedAt && Date.now() - openedAt > 60000) attempts = 0;
+        // Espera creciente y con azar para no reconectar todos a la vez.
+        const delay = Math.min(5000 * 2 ** attempts, 300000) * (0.5 + Math.random() / 2);
+        attempts += 1;
+        liveTimeout(live, open, delay);
+      };
+      // Tras suspender el equipo, el socket puede quedar mudo sin llegar a cerrarse.
+      const watchSilence = () => {
+        cancelLiveTimeout(live, silenceTimer);
+        if (silenceLimit) silenceTimer = liveTimeout(live, () => { socket.close(); onClose(); }, silenceLimit);
+      };
+      const connection = {
+        send: (message) => { if (socket.readyState === 1) socket.send(JSON.stringify(message)); },
+        expectEvery: (ms) => { silenceLimit = ms; watchSilence(); },
+        close: () => socket.close()
+      };
+      try { socket = new WebSocket(url); } catch (_) { onClose(); return; }
+      live.sockets.add(socket);
+      socket.addEventListener("open", () => {
+        if (state.liveEmotes !== live || closed) return;
+        connections += 1;
+        openedAt = Date.now();
+        onOpen?.(connection, connections > 1);
+      });
+      socket.addEventListener("message", (event) => {
+        if (state.liveEmotes !== live || closed) return;
+        watchSilence();
+        let message;
+        try { message = JSON.parse(event.data); } catch (_) { return; }
+        onMessage(message, connection, connections > 1);
+      });
+      socket.addEventListener("close", onClose);
+      socket.addEventListener("error", () => socket.close());
+    };
+    open();
+  }
+
+  async function startSevenTv(live, roomId) {
+    let connection = null;
+    let reloadTimer = 0;
+    let subscribed = [];
+
+    const subscribe = (data) => {
+      const wanted = [
+        data.emote_set?.id && { type: "emote_set.update", condition: { object_id: data.emote_set.id } },
+        data.user?.id && { type: "user.update", condition: { object_id: data.user.id } }
+      ].filter(Boolean);
+      const missingFrom = (list) => (item) => !list.some((other) => other.type === item.type && other.condition.object_id === item.condition.object_id);
+      for (const d of subscribed.filter(missingFrom(wanted))) connection?.send({ op: 36, d });
+      for (const d of wanted.filter(missingFrom(subscribed))) connection?.send({ op: 35, d });
+      subscribed = wanted;
+    };
+
+    const reload = () => {
+      cancelLiveTimeout(live, reloadTimer);
+      reloadTimer = liveTimeout(live, async () => {
+        const data = await loadChannelSet("7TV", roomId);
+        if (data && state.liveEmotes === live) subscribe(data);
+      }, 500);
+    };
+
+    const initial = await loadChannelSet("7TV", roomId);
+    // Sin cuenta de 7TV no hay nada a lo que suscribirse.
+    if (state.liveEmotes !== live || !initial) return;
+    subscribe(initial);
+    openLiveSocket(live, "wss://events.7tv.io/v3", {
+      onMessage({ op, d }, current, reconnected) {
+        if (op === 1) {
+          connection = current;
+          current.expectEvery((Number(d?.heartbeat_interval) || 45000) * 3);
+          for (const subscription of subscribed) current.send({ op: 35, d: subscription });
+          // Recupera lo que haya cambiado mientras no había conexión.
+          if (reconnected) reload();
+        } else if (op === 4 || op === 7) current.close();
+        else if (op === 0 && d?.type === "emote_set.update") {
+          const isActive = subscribed.some((item) => item.type === d.type && item.condition.object_id === d.body?.id);
+          if (isActive && Core.applySevenTvUpdate(channelLayer("7TV"), d.body)) renderNewEmotes();
+        } else if (op === 0 && d?.type === "user.update" && Core.changesSevenTvSet(d.body)) reload();
+      }
+    });
+  }
+
+  async function startBttv(live, roomId) {
+    const channel = `twitch:${roomId}`;
+    await loadChannelSet("BTTV", roomId);
+    if (state.liveEmotes !== live) return;
+    openLiveSocket(live, "wss://sockets.betterttv.net/ws", {
+      onOpen(connection, reconnected) {
+        connection.send({ name: "join_channel", data: { name: channel } });
+        if (reconnected) loadChannelSet("BTTV", roomId);
+      },
+      onMessage({ name, data }) {
+        if (data?.channel === channel && Core.applyBttvEvent(channelLayer("BTTV"), name, data)) renderNewEmotes();
+      }
+    });
   }
 
   // ---------- Insignias ----------
@@ -223,7 +416,7 @@
   }
 
   Object.assign(T, {
-    resetThirdPartyEmotes, loadChannelEmotes, rerenderMessages, loadBadges, renderBadges,
+    resetThirdPartyEmotes, loadChannelEmotes, stopLiveEmotes, rerenderMessages, loadBadges, renderBadges,
     renderBody, showEmoteTooltip, hideEmoteTooltip, twitchEmoteUrl
   });
 })();
